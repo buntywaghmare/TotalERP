@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import os
-import threading
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
@@ -1360,12 +1360,32 @@ def test_concurrent_last_owner_and_refresh_replay() -> None:
             assert mr2 is not None
             mr1_id, mr2_id = mr1[0], mr2[0]
 
-    # Case 1: Two concurrent revoke_membership_role calls targeting both owners.
-    barrier_owners = threading.Barrier(2)
+    # Case 1: Deterministic advisory-lock contention proof for mutual owner revocation.
+    def _wait_for_blocked_locks(lock_kind: str, expected: int = 2) -> int:
+        deadline = time.monotonic() + 10.0
+        with _conn("postgres", "ERP_PG_SUPERPASS") as obs:
+            while time.monotonic() < deadline:
+                with obs.cursor() as cur:
+                    if lock_kind == "advisory":
+                        cur.execute(
+                            "SELECT count(*) FROM pg_catalog.pg_locks "
+                            "WHERE locktype = 'advisory' AND NOT granted;"
+                        )
+                    else:
+                        cur.execute(
+                            "SELECT count(*) FROM pg_catalog.pg_stat_activity "
+                            "WHERE wait_event_type = 'Lock' "
+                            "AND query LIKE '%%rotate_refresh_token%%';"
+                        )
+                    row = cur.fetchone()
+                    seen = int(str(row[0])) if row else 0
+                    if seen >= expected:
+                        return seen
+                time.sleep(0.05)
+        return 0
 
     def _revoke_owner(sid: object, uid: object, mr_id: object) -> str:
         with _conn("erp_app", "ERP_PG_APP_PASSWORD") as conn:
-            barrier_owners.wait(timeout=10)
             try:
                 with conn.cursor() as cur:
                     cur.execute(
@@ -1378,10 +1398,22 @@ def test_concurrent_last_owner_and_refresh_replay() -> None:
                 conn.rollback()
                 return str(exc)
 
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        f1 = pool.submit(_revoke_owner, ta["session_id"], ta["owner_user_id"], mr2_id)
-        f2 = pool.submit(_revoke_owner, o2_sid, o2_uid, mr1_id)
-        outcomes = [f1.result(), f2.result()]
+    with _conn("postgres", "ERP_PG_SUPERPASS") as holder:
+        with holder.cursor() as cur:
+            cur.execute(
+                "SELECT pg_catalog.pg_advisory_xact_lock("
+                "pg_catalog.hashtextextended(%s::text, 1));",
+                (str(ta["tenant_id"]),),
+            )
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f1 = pool.submit(_revoke_owner, ta["session_id"], ta["owner_user_id"], mr2_id)
+            f2 = pool.submit(_revoke_owner, o2_sid, o2_uid, mr1_id)
+            blocked_advisory = _wait_for_blocked_locks("advisory", expected=2)
+            assert blocked_advisory >= 2, (
+                f"Expected >=2 concurrent advisory lock waiters, saw {blocked_advisory}"
+            )
+            holder.commit()
+            outcomes = [f1.result(), f2.result()]
 
     assert outcomes.count("ok") == 1, f"Expected exactly 1 owner revoke to succeed: {outcomes}"
     assert any(
@@ -1403,7 +1435,7 @@ def test_concurrent_last_owner_and_refresh_replay() -> None:
             )
             assert cur.fetchone() == (1,)
 
-    # Case 2: Two concurrent rotate_refresh_token calls using the SAME old token.
+    # Case 2: Deterministic row-lock contention proof for simultaneous refresh replay.
     shared_rt = _sha256(f"race-rt-{sfx}")
     with _conn("erp_app", "ERP_PG_APP_PASSWORD") as app:
         with app.cursor() as cur:
@@ -1417,11 +1449,8 @@ def test_concurrent_last_owner_and_refresh_replay() -> None:
             race_sid = race_row[0]
         app.commit()
 
-    barrier_rt = threading.Barrier(2)
-
     def _rotate(tag: str) -> bool:
         with _conn("erp_app", "ERP_PG_APP_PASSWORD") as conn:
-            barrier_rt.wait(timeout=10)
             with conn.cursor() as cur:
                 cur.execute(
                     "SELECT reused FROM erp_auth.rotate_refresh_token("
@@ -1434,10 +1463,22 @@ def test_concurrent_last_owner_and_refresh_replay() -> None:
             conn.commit()
             return reused
 
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        r1 = pool.submit(_rotate, "t1")
-        r2 = pool.submit(_rotate, "t2")
-        reused_flags = sorted([r1.result(), r2.result()])
+    with _conn("postgres", "ERP_PG_SUPERPASS") as rt_holder:
+        with rt_holder.cursor() as cur:
+            cur.execute(
+                "SELECT id FROM public.refresh_tokens WHERE token_hash = %s FOR UPDATE;",
+                (shared_rt,),
+            )
+            assert cur.fetchone() is not None
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            r1 = pool.submit(_rotate, "t1")
+            r2 = pool.submit(_rotate, "t2")
+            blocked_rt = _wait_for_blocked_locks("row", expected=2)
+            assert blocked_rt >= 2, (
+                f"Expected >=2 concurrent refresh row-lock waiters, saw {blocked_rt}"
+            )
+            rt_holder.commit()
+            reused_flags = sorted([r1.result(), r2.result()])
 
     assert reused_flags == [False, True], f"Expected [False, True], got {reused_flags}"
     with _conn("postgres", "ERP_PG_SUPERPASS") as su:
@@ -1447,6 +1488,12 @@ def test_concurrent_last_owner_and_refresh_replay() -> None:
                 (race_sid,),
             )
             assert cur.fetchone() == ("refresh_reuse_detected",)
+            cur.execute(
+                "SELECT severity FROM public.auth_audit_logs "
+                "WHERE tenant_id = %s AND event_type = 'auth.refresh_reuse_detected';",
+                (ta["tenant_id"],),
+            )
+            assert cur.fetchone() == ("HIGH",)
 
 
 # ============================================================================

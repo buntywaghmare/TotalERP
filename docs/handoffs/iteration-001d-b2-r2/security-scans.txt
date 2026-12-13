@@ -1,0 +1,33 @@
+# Iteration 001D-B2-R2 — Security Scan Evidence (AC-16)
+
+## 1. Trivy Filesystem Scan (`vuln`, `secret`)
+- **Tool:** Trivy `0.77.0` (`C:\Users\waghm\AppData\Local\Microsoft\WinGet\Packages\AquaSecurity.Trivy_Microsoft.Winget.Source_8wekyb3d8bbwe\trivy.exe`)
+- **Command:** `trivy fs --scanners vuln,secret --severity HIGH,CRITICAL --exit-code 1 backend`
+- **Exit Code:** `0`
+- **Output Summary:**
+```text
+Version: 0.77.0
+INFO [vulndb] Artifact successfully downloaded repo="mirror.gcr.io/aquasec/trivy-db:2"
+INFO [vuln] Vulnerability scanning is enabled
+INFO [secret] Secret scanning is enabled
+INFO Number of language-specific files num=1
+INFO [uv] Detecting vulnerabilities...
+
+Report Summary
+Target  | Type | Vulnerabilities | Secrets
+uv.lock | uv   | 0               | -
+
+TRIVY_EXIT=0
+```
+- **Note:** Zero `HIGH`/`CRITICAL` vulnerabilities and zero secrets reported across `backend/` (note Trivy's summary table displays `-` for secrets when no secret findings are emitted on `uv.lock`).
+
+## 2. `pip-audit`
+- Captured verbatim in `verification-output.txt`:
+  - Command: `pip-audit --skip-editable`
+  - Exit code: `0`
+  - Result: `No known vulnerabilities found`
+
+## 3. Semgrep
+- **Status:** **NOT EXECUTED (honest documented limitation — NOT claimed as passing)**
+- **Reason:** `semgrep` is not installed natively on this Windows 10 host (`Get-Command semgrep` returned empty). Semgrep CLI requires WSL/Docker on Windows; neither is authorized for installation in this milestone.
+- **Mitigation:** Mandatory Semgrep / AST static-analysis gate for the `create_session` Argon2id credential-verification boundary is explicitly recorded as **AC-19** for `001D-B3` (and in CI/CD Linux runners).

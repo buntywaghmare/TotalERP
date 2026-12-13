@@ -25,3 +25,8 @@ The Global ERP SaaS requires strong tenant isolation across hundreds to thousand
 ## Consequences
 - **Positive:** Defense-in-depth isolation, safe PgBouncer transaction pooling, instant role/membership revocation via `auth_version`, clear future migration path to cell/regional sharding.
 - **Trade-offs & Custom GUC Trust Limitation:** Custom GUCs (`app.tenant_id`, `app.user_id`, `app.org_id`) are set by `erp_app`; RLS defends against query/logic bugs, **not** against arbitrary SQL injection or RCE inside `erp_app`. Parameterized SQL, Semgrep SAST, strict RBAC, and narrow `TO erp_auth_definer` RLS policies remain mandatory companion controls.
+
+## Rev 6.1 Addendum (001D-B2-R2 — `reset_login_failures` Execution Boundary)
+- **Decision:** Explicitly **revoke `EXECUTE` on `erp_auth.reset_login_failures(UUID)` from `erp_app`** (retaining `erp_auth_definer` ownership; `erp_app` now executes **20** of 23 `erp_auth.*` functions).
+- **Rationale:** Exposing `reset_login_failures(user_id)` to `erp_app` allowed arbitrary lockout clearing without authentication proof. `erp_auth.create_session` already clears `failed_login_count` and `locked_until` atomically on successful login.
+- **Trust Boundary Caveat:** PostgreSQL still does not verify Argon2id inside `create_session`; enforcing that every `create_session` call follows Argon2id verification (with dummy-hash path for unknown users) is a **mandatory `001D-B3` FastAPI integration + static-analysis gate** (not a DB-enforced guarantee in `B2`).
