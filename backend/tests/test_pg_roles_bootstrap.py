@@ -203,15 +203,14 @@ def test_role_connectivity_login_roles_only() -> None:
             assert row == (role, DB)
 
 
-def test_bootstrap_script_is_idempotent() -> None:
-    pw = _require_superpass()
+def _run_bootstrap(superpass: str) -> subprocess.CompletedProcess[str]:
     psql_exe = os.environ.get("ERP_PSQL_EXE", r"C:\Program Files\PostgreSQL\18\bin\psql.exe")
     assert BOOTSTRAP_SQL.is_file(), f"Missing {BOOTSTRAP_SQL}"
     assert Path(psql_exe).is_file(), f"Missing {psql_exe}"
 
     env = os.environ.copy()
-    env["PGPASSWORD"] = pw
-    result = subprocess.run(
+    env["PGPASSWORD"] = superpass
+    return subprocess.run(
         [
             psql_exe,
             "-v",
@@ -232,7 +231,92 @@ def test_bootstrap_script_is_idempotent() -> None:
         text=True,
         check=False,
     )
+
+
+def test_bootstrap_script_is_idempotent() -> None:
+    pw = _require_superpass()
+    result = _run_bootstrap(pw)
     assert result.returncode == 0, f"Idempotent rerun failed:\n{result.stderr}\n{result.stdout}"
+
+
+def test_bootstrap_fails_closed_on_unintended_membership() -> None:
+    pw = _require_superpass()
+    app_pw = os.environ.get("ERP_PG_APP_PASSWORD", "")
+    if not app_pw:
+        pytest.fail("ERP_PG_APP_PASSWORD must be set.")
+
+    with _connect(SUPERUSER, pw) as admin_conn:
+        admin_conn.autocommit = True
+        with admin_conn.cursor() as admin_cur:
+            try:
+                # Seed an unintended privileged membership onto erp_app.
+                admin_cur.execute("GRANT erp_auth_definer TO erp_app;")
+
+                # Confirm NOINHERIT alone does NOT block SET ROLE while membership exists.
+                with _connect("erp_app", app_pw) as app_conn:
+                    app_conn.autocommit = True
+                    with app_conn.cursor() as app_cur:
+                        app_cur.execute("SET ROLE erp_auth_definer;")
+                        app_cur.execute("SELECT current_user;")
+                        assert app_cur.fetchone() == ("erp_auth_definer",)
+                        app_cur.execute("RESET ROLE;")
+
+                # Bootstrap must FAIL CLOSED with a clear diagnostic and make zero partial edits.
+                result = _run_bootstrap(pw)
+                combined = f"{result.stderr}\n{result.stdout}"
+                assert result.returncode != 0, "Bootstrap must fail on unintended membership"
+                assert "unintended role membership" in combined.lower()
+                assert "erp_app -> erp_auth_definer" in combined
+            finally:
+                admin_cur.execute("REVOKE erp_auth_definer FROM erp_app;")
+
+    # After explicit cleanup, SET ROLE must fail again and bootstrap succeeds cleanly.
+    with _connect("erp_app", app_pw) as app_conn:
+        app_conn.autocommit = True
+        with app_conn.cursor() as app_cur:
+            with pytest.raises(errors.InsufficientPrivilege):
+                app_cur.execute("SET ROLE erp_auth_definer;")
+
+    clean_result = _run_bootstrap(pw)
+    assert clean_result.returncode == 0, (
+        f"Clean rerun failed:\n{clean_result.stderr}\n{clean_result.stdout}"
+    )
+
+
+def test_bootstrap_ignores_unrelated_role_memberships() -> None:
+    pw = _require_superpass()
+    role_a = "_erp_test_unrel_a"
+    role_b = "_erp_test_unrel_b"
+    with _connect(SUPERUSER, pw) as admin_conn:
+        admin_conn.autocommit = True
+        with admin_conn.cursor() as cur:
+            try:
+                cur.execute(f"DROP ROLE IF EXISTS {role_a};")
+                cur.execute(f"DROP ROLE IF EXISTS {role_b};")
+                cur.execute(f"CREATE ROLE {role_a} NOLOGIN;")
+                cur.execute(f"CREATE ROLE {role_b} NOLOGIN;")
+                cur.execute(f"GRANT {role_b} TO {role_a};")
+
+                result = _run_bootstrap(pw)
+                assert result.returncode == 0, (
+                    f"Bootstrap must ignore unrelated roles:\n{result.stderr}\n{result.stdout}"
+                )
+
+                # Confirm unrelated membership was NOT silently revoked.
+                cur.execute(
+                    """
+                    SELECT COUNT(*)
+                    FROM pg_catalog.pg_auth_members am
+                    JOIN pg_catalog.pg_roles m ON m.oid = am.member
+                    JOIN pg_catalog.pg_roles g ON g.oid = am.roleid
+                    WHERE m.rolname = %s AND g.rolname = %s;
+                    """,
+                    (role_a, role_b),
+                )
+                assert cur.fetchone() == (1,)
+            finally:
+                cur.execute(f"DROP ROLE IF EXISTS {role_a};")
+                cur.execute(f"DROP ROLE IF EXISTS {role_b};")
 
 
 def test_database_is_postgresql_18_localhost_only() -> None:

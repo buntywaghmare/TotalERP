@@ -17,6 +17,38 @@
 
 BEGIN;
 
+-- 0. Fail-closed pre-flight role-membership check (Rev 6 §1.2 permits ZERO memberships
+--    involving any of the 5 managed roles). Checked BEFORE altering roles or privileges.
+--    Never silently revokes unexpected memberships and ignores unrelated external roles.
+DO $$
+DECLARE
+    v_unexpected text;
+BEGIN
+    SELECT pg_catalog.string_agg(
+        pg_catalog.format(
+            '%I -> %I (set=%s, inherit=%s, admin=%s)',
+            m_role.rolname,
+            g_role.rolname,
+            am.set_option,
+            am.inherit_option,
+            am.admin_option
+        ),
+        '; '
+        ORDER BY m_role.rolname, g_role.rolname
+    )
+    INTO v_unexpected
+    FROM pg_catalog.pg_auth_members am
+    JOIN pg_catalog.pg_roles m_role ON m_role.oid = am.member
+    JOIN pg_catalog.pg_roles g_role ON g_role.oid = am.roleid
+    WHERE m_role.rolname IN ('erp_migrator', 'erp_provisioner', 'erp_provision_definer', 'erp_auth_definer', 'erp_app')
+       OR g_role.rolname IN ('erp_migrator', 'erp_provisioner', 'erp_provision_definer', 'erp_auth_definer', 'erp_app');
+
+    IF v_unexpected IS NOT NULL THEN
+        RAISE EXCEPTION 'Bootstrap aborted: unintended role membership(s) involving managed roles: %', v_unexpected;
+    END IF;
+END
+$$;
+
 -- 1. Create roles if absent (without passwords) and enforce exact Rev 6 attributes.
 DO $$
 BEGIN

@@ -1,0 +1,35 @@
+=== Iteration 001D-A1 PostgreSQL 18 Verification ===
+Timestamp: 2026-12-13T13:56:56.2096108+05:30
+Server Version: PostgreSQL 18.7 on x86_64-windows, compiled by msvc-19.44.35230, 64-bit
+
+--- Role memberships BEFORE bootstrap ---
+ member | granted_role | set_option | inherit_option | admin_option 
+--------+--------------+------------+----------------+--------------
+(0 rows)
+
+
+--- Bootstrap Command & Output ---
+Command: psql -h 127.0.0.1 -p 5432 -U postgres -d global_erp_dev -v ON_ERROR_STOP=1 -f backend/scripts/bootstrap_db.sql
+ExitCode: 0
+BEGIN
+DO
+DO
+DO
+psql:C:/Users/waghm/.gemini/antigravity/scratch/global-erp-saas/backend/scripts/bootstrap_db.sql:104: NOTICE:  schema "erp_auth" already exists, skipping
+CREATE SCHEMA
+ALTER SCHEMA
+REVOKE
+REVOKE
+GRANT
+REVOKE
+REVOKE
+GRANT
+GRANT
+DO
+COMMIT
+
+--- Role memberships AFTER bootstrap ---
+ member | granted_role | set_option | inherit_option | admin_option 
+--------+--------------+------------+----------------+--------------
+(0 rows)
+
