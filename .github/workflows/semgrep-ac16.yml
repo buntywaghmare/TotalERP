@@ -16,7 +16,7 @@ jobs:
     name: semgrep_ac16
     runs-on: ubuntu-latest
     container:
-      image: semgrep/semgrep:latest
+      image: semgrep/semgrep:1.188.0
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -49,31 +49,9 @@ jobs:
           echo "SEMGREP_EXIT_CODE=$EXIT_CODE" >> semgrep-ac16.log
           echo "exit_code=$EXIT_CODE" >> "$GITHUB_OUTPUT"
 
-          # Fail-closed JSON validation (no pipe to tee masking python3 exit code).
+          # Fail-closed JSON & scope validation using the unit-tested CI validator.
           set +e
-          python3 -c '
-          import json, pathlib
-          with open("semgrep-ac16.json", encoding="utf-8") as f:
-              data = json.load(f)
-          if not isinstance(data, dict) or "results" not in data or "paths" not in data:
-              raise SystemExit("Invalid Semgrep JSON schema")
-          scanned = sorted(data.get("paths", {}).get("scanned", []))
-          all_files = sorted(
-              str(p)
-              for d in ("backend/app", "backend/tests", "backend/alembic", "backend/scripts")
-              for p in pathlib.Path(d).rglob("*")
-              if p.is_file()
-          )
-          ignored = sorted(set(all_files) - set(scanned))
-          print("JSON_VALID=true")
-          print("SEMGREP_RESULTS=" + str(len(data.get("results", []))))
-          print("SEMGREP_ERRORS=" + str(len(data.get("errors", []))))
-          print("SEMGREP_SCANNED=" + str(len(scanned)))
-          print("FILES_ON_DISK_IN_SCOPE=" + str(len(all_files)))
-          print("IGNORED_DIFF_COUNT=" + str(len(ignored)))
-          for path in ignored:
-              print("IGNORED_FILE=" + path)
-          ' > semgrep-validate.log 2>&1
+          python3 scripts/ci/validate_semgrep_report.py semgrep-ac16.json > semgrep-validate.log 2>&1
           VAL_EXIT=$?
           set -e
           cat semgrep-validate.log
@@ -82,6 +60,7 @@ jobs:
           {
             echo "### Semgrep AC-16 Scan Result"
             echo "- **Commit:** \`$GITHUB_SHA\`"
+            echo "- **Image:** \`semgrep/semgrep:1.188.0\`"
             echo "- **Semgrep Version:** \`$(semgrep --version)\`"
             echo "- **Semgrep Exit Code:** \`$EXIT_CODE\`"
             echo "- **JSON Validation Exit Code:** \`$VAL_EXIT\`"
