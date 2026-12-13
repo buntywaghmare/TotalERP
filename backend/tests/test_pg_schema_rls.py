@@ -631,47 +631,141 @@ def test_complete_rev6_privilege_matrix() -> None:
                     cur.execute(stmt)
 
 
+def _norm_expr(expr: object) -> str | None:
+    if expr is None:
+        return None
+    s = " ".join(str(expr).lower().split())
+    return s.replace(" ", "")
+
+
 def test_pg_policies_catalog_matches_rev6_contract() -> None:
-    expected: dict[tuple[str, str], tuple[str, tuple[str, ...]]] = {
-        ("tenants", "tenants_app_read"): ("SELECT", ("erp_app",)),
-        ("tenants", "tenants_definer_read"): ("SELECT", ("erp_auth_definer",)),
-        ("tenants", "tenants_prov_insert"): ("INSERT", ("erp_provision_definer",)),
-        ("tenants", "tenants_prov_select"): ("SELECT", ("erp_provision_definer",)),
-        ("organizations", "org_app_read"): ("SELECT", ("erp_app",)),
-        ("organizations", "org_app_insert"): ("INSERT", ("erp_app",)),
-        ("organizations", "org_app_update"): ("UPDATE", ("erp_app",)),
-        ("organizations", "org_definer_read"): ("SELECT", ("erp_auth_definer",)),
-        ("organizations", "org_prov_root"): ("INSERT", ("erp_provision_definer",)),
-        ("organizations", "org_prov_read"): ("SELECT", ("erp_provision_definer",)),
-        ("users", "users_app_read"): ("SELECT", ("erp_app",)),
-        ("users", "users_definer_all"): ("ALL", ("erp_auth_definer",)),
-        ("tenant_memberships", "tm_app_read"): ("SELECT", ("erp_app",)),
-        ("tenant_memberships", "tm_definer_all"): ("ALL", ("erp_auth_definer",)),
-        ("tenant_memberships", "tm_prov_invite"): ("INSERT", ("erp_provision_definer",)),
-        ("tenant_memberships", "tm_prov_read"): ("SELECT", ("erp_provision_definer",)),
-        (
-            "permissions",
-            "perms_read_all",
-        ): ("SELECT", ("erp_app", "erp_auth_definer", "erp_provision_definer")),
-        ("permissions", "perms_migrator_seed"): ("ALL", ("erp_migrator",)),
-        ("roles", "roles_app_read"): ("SELECT", ("erp_app",)),
-        ("roles", "roles_definer_read"): ("SELECT", ("erp_auth_definer",)),
-        ("roles", "roles_definer_write"): ("ALL", ("erp_auth_definer",)),
-        ("roles", "roles_prov_read_sys"): ("SELECT", ("erp_provision_definer",)),
-        ("roles", "roles_migrator_seed"): ("ALL", ("erp_migrator",)),
-        ("role_permissions", "rp_app_read"): ("SELECT", ("erp_app",)),
-        ("role_permissions", "rp_definer_read"): ("SELECT", ("erp_auth_definer",)),
-        ("role_permissions", "rp_definer_write"): ("ALL", ("erp_auth_definer",)),
-        ("role_permissions", "rp_migrator_seed"): ("ALL", ("erp_migrator",)),
-        ("membership_roles", "mr_app_read"): ("SELECT", ("erp_app",)),
-        ("membership_roles", "mr_definer_all"): ("ALL", ("erp_auth_definer",)),
-        ("membership_roles", "mr_prov_insert"): ("INSERT", ("erp_provision_definer",)),
-        ("user_sessions", "sessions_app_read"): ("SELECT", ("erp_app",)),
-        ("user_sessions", "sessions_definer_all"): ("ALL", ("erp_auth_definer",)),
-        ("refresh_tokens", "rt_definer_all"): ("ALL", ("erp_auth_definer",)),
-        ("auth_audit_logs", "audit_app_read"): ("SELECT", ("erp_app",)),
-        ("auth_audit_logs", "audit_definer_insert"): ("INSERT", ("erp_auth_definer",)),
-        ("auth_audit_logs", "audit_prov_insert"): ("INSERT", ("erp_provision_definer",)),
+    # Expected contract derived directly from database-design.md Rev 6 §4.
+    # Each entry: (cmd, sorted_roles, normalized_using, normalized_with_check)
+    tenant_eq = "(nullif(current_setting('app.tenant_id'::text,true),''::text))::uuid"
+    user_eq = "(nullif(current_setting('app.user_id'::text,true),''::text))::uuid"
+
+    expected: dict[tuple[str, str], tuple[str, tuple[str, ...], str | None, str | None]] = {
+        ("tenants", "tenants_app_read"): ("SELECT", ("erp_app",), f"(id={tenant_eq})", None),
+        ("tenants", "tenants_definer_read"): ("SELECT", ("erp_auth_definer",), "true", None),
+        ("tenants", "tenants_prov_insert"): ("INSERT", ("erp_provision_definer",), None, "true"),
+        ("tenants", "tenants_prov_select"): ("SELECT", ("erp_provision_definer",), "true", None),
+        ("organizations", "org_app_read"): (
+            "SELECT",
+            ("erp_app",),
+            f"(tenant_id={tenant_eq})",
+            None,
+        ),
+        ("organizations", "org_app_insert"): (
+            "INSERT",
+            ("erp_app",),
+            None,
+            f"((tenant_id={tenant_eq})and(is_root=false))",
+        ),
+        ("organizations", "org_app_update"): (
+            "UPDATE",
+            ("erp_app",),
+            f"(tenant_id={tenant_eq})",
+            f"(tenant_id={tenant_eq})",
+        ),
+        ("organizations", "org_definer_read"): ("SELECT", ("erp_auth_definer",), "true", None),
+        ("organizations", "org_prov_root"): (
+            "INSERT",
+            ("erp_provision_definer",),
+            None,
+            "((is_root=true)and(parent_org_idisnull))",
+        ),
+        ("organizations", "org_prov_read"): ("SELECT", ("erp_provision_definer",), "true", None),
+        ("users", "users_app_read"): ("SELECT", ("erp_app",), None, None),  # checked semantically
+        ("users", "users_definer_all"): ("ALL", ("erp_auth_definer",), "true", "true"),
+        ("tenant_memberships", "tm_app_read"): (
+            "SELECT",
+            ("erp_app",),
+            f"(tenant_id={tenant_eq})",
+            None,
+        ),
+        ("tenant_memberships", "tm_definer_all"): ("ALL", ("erp_auth_definer",), "true", "true"),
+        ("tenant_memberships", "tm_prov_invite"): (
+            "INSERT",
+            ("erp_provision_definer",),
+            None,
+            "((status='invited'::text)and(user_idisnull))",
+        ),
+        ("tenant_memberships", "tm_prov_read"): (
+            "SELECT",
+            ("erp_provision_definer",),
+            "true",
+            None,
+        ),
+        ("permissions", "perms_read_all"): (
+            "SELECT",
+            ("erp_app", "erp_auth_definer", "erp_provision_definer"),
+            "true",
+            None,
+        ),
+        ("permissions", "perms_migrator_seed"): ("ALL", ("erp_migrator",), "true", "true"),
+        ("roles", "roles_app_read"): (
+            "SELECT",
+            ("erp_app",),
+            f"((tenant_idisnull)or(tenant_id={tenant_eq}))",
+            None,
+        ),
+        ("roles", "roles_definer_read"): ("SELECT", ("erp_auth_definer",), "true", None),
+        ("roles", "roles_definer_write"): (
+            "ALL",
+            ("erp_auth_definer",),
+            "(is_system=false)",
+            "(is_system=false)",
+        ),
+        ("roles", "roles_prov_read_sys"): (
+            "SELECT",
+            ("erp_provision_definer",),
+            "((is_system=true)and(tenant_idisnull))",
+            None,
+        ),
+        ("roles", "roles_migrator_seed"): (
+            "ALL",
+            ("erp_migrator",),
+            "((is_system=true)and(tenant_idisnull))",
+            "((is_system=true)and(tenant_idisnull))",
+        ),
+        ("role_permissions", "rp_app_read"): ("SELECT", ("erp_app",), None, None),
+        ("role_permissions", "rp_definer_read"): ("SELECT", ("erp_auth_definer",), "true", None),
+        ("role_permissions", "rp_definer_write"): ("ALL", ("erp_auth_definer",), None, None),
+        ("role_permissions", "rp_migrator_seed"): ("ALL", ("erp_migrator",), "true", "true"),
+        ("membership_roles", "mr_app_read"): (
+            "SELECT",
+            ("erp_app",),
+            f"(tenant_id={tenant_eq})",
+            None,
+        ),
+        ("membership_roles", "mr_definer_all"): ("ALL", ("erp_auth_definer",), "true", "true"),
+        ("membership_roles", "mr_prov_insert"): ("INSERT", ("erp_provision_definer",), None, None),
+        ("user_sessions", "sessions_app_read"): (
+            "SELECT",
+            ("erp_app",),
+            f"((user_id={user_eq})and(active_tenant_id={tenant_eq}))",
+            None,
+        ),
+        ("user_sessions", "sessions_definer_all"): ("ALL", ("erp_auth_definer",), "true", "true"),
+        ("refresh_tokens", "rt_definer_all"): ("ALL", ("erp_auth_definer",), "true", "true"),
+        ("auth_audit_logs", "audit_app_read"): (
+            "SELECT",
+            ("erp_app",),
+            f"(tenant_id={tenant_eq})",
+            None,
+        ),
+        ("auth_audit_logs", "audit_definer_insert"): (
+            "INSERT",
+            ("erp_auth_definer",),
+            None,
+            "true",
+        ),
+        ("auth_audit_logs", "audit_prov_insert"): (
+            "INSERT",
+            ("erp_provision_definer",),
+            None,
+            "(tenant_idisnotnull)",
+        ),
     }
 
     with _conn("postgres", "ERP_PG_SUPERPASS") as conn, conn.cursor() as cur:
@@ -685,20 +779,34 @@ def test_pg_policies_catalog_matches_rev6_contract() -> None:
         )
         rows = cur.fetchall()
 
-    actual: dict[tuple[str, str], tuple[str, tuple[str, ...]]] = {}
+    assert {(str(r[0]), str(r[1])) for r in rows} == set(expected.keys())
     for tablename, policyname, cmd, roles, qual, with_check in rows:
         key = (str(tablename), str(policyname))
+        exp_cmd, exp_roles, exp_qual, exp_wc = expected[key]
         assert isinstance(roles, list)
-        actual[key] = (str(cmd), tuple(sorted(str(r) for r in roles)))
-        # Ensure every erp_app policy on non-global tables has a tenant/user predicate.
-        if "erp_app" in actual[key][1] and str(tablename) != "permissions":
-            pred = f"{qual or ''} {with_check or ''}"
-            assert "app.tenant_id" in pred or "app.user_id" in pred, (
-                f"Policy {key} lacks app.tenant_id/app.user_id predicate: {pred}"
-            )
-            assert pred.strip() != "true", f"Policy {key} is broadened to USING/WITH CHECK (true)"
+        assert str(cmd) == exp_cmd, f"{key} cmd mismatch"
+        assert tuple(sorted(str(r) for r in roles)) == exp_roles, f"{key} roles mismatch"
+        norm_q = _norm_expr(qual)
+        norm_w = _norm_expr(with_check)
+        if exp_qual is not None:
+            assert norm_q == exp_qual, f"{key} USING mismatch: {norm_q!r} != {exp_qual!r}"
+        if exp_wc is not None:
+            assert norm_w == exp_wc, f"{key} WITH CHECK mismatch: {norm_w!r} != {exp_wc!r}"
 
-    assert actual == expected
+        # Subquery-bearing policies verified explicitly for every security clause.
+        if key == ("users", "users_app_read"):
+            assert norm_q is not None and user_eq in norm_q and tenant_eq in norm_q
+            assert "tenant_memberships" in norm_q and norm_w is None
+        elif key == ("role_permissions", "rp_app_read"):
+            assert norm_q is not None and "roles" in norm_q and tenant_eq in norm_q
+            assert "tenant_idisnull" in norm_q and norm_w is None
+        elif key == ("role_permissions", "rp_definer_write"):
+            assert norm_q is not None and "is_system=false" in norm_q
+            assert norm_w is not None and "is_system=false" in norm_w
+        elif key == ("membership_roles", "mr_prov_insert"):
+            assert norm_q is None and norm_w is not None
+            assert "organization_idisnull" in norm_w and "tenant_owner" in norm_w
+            assert "is_system=true" in norm_w and "tenant_idisnull" in norm_w
 
 
 def test_role_permissions_rls_isolation_direct_queries() -> None:
@@ -900,3 +1008,113 @@ def test_exhaustive_rev6_column_allowlists() -> None:
         assert _cols_with_priv("erp_app", "tenant_memberships", "SELECT") == expected_app_tm_select
         assert _cols_with_priv("erp_app", "organizations", "UPDATE") == expected_app_org_update
         assert _cols_with_priv("erp_app", "organizations", "INSERT") == expected_app_org_insert
+
+
+def test_exhaustive_5role_11table_privilege_matrix() -> None:
+    """Explicit 220-cell (5 roles x 11 tables x 4 ops) matrix from Rev 6 §2."""
+    s, i, u, d = "SELECT", "INSERT", "UPDATE", "DELETE"
+    empty: frozenset[str] = frozenset()
+    expected: dict[str, dict[str, frozenset[str]]] = {
+        "public": {t: empty for t in ALL_TABLES},
+        "erp_provisioner": {t: empty for t in ALL_TABLES},
+        "erp_app": {
+            "tenants": frozenset({s}),
+            "organizations": frozenset({s, i, u}),  # column-scoped I/U verified separately
+            "users": frozenset({s}),  # column-scoped S verified separately
+            "tenant_memberships": frozenset({s}),  # column-scoped S verified separately
+            "permissions": frozenset({s}),
+            "roles": frozenset({s}),
+            "role_permissions": frozenset({s}),
+            "membership_roles": frozenset({s}),
+            "user_sessions": frozenset({s}),
+            "refresh_tokens": empty,
+            "auth_audit_logs": frozenset({s}),
+        },
+        "erp_auth_definer": {
+            "tenants": frozenset({s}),
+            "organizations": frozenset({s}),
+            "users": frozenset({s, i, u}),
+            "tenant_memberships": frozenset({s, i, u}),
+            "permissions": frozenset({s}),
+            "roles": frozenset({s, i, u, d}),
+            "role_permissions": frozenset({s, i, d}),
+            "membership_roles": frozenset({s, i, d}),
+            "user_sessions": frozenset({s, i, u}),
+            "refresh_tokens": frozenset({s, i, u}),
+            "auth_audit_logs": frozenset({i}),
+        },
+        "erp_provision_definer": {
+            "tenants": frozenset({s, i}),
+            "organizations": frozenset({s, i}),
+            "users": empty,
+            "tenant_memberships": frozenset({s, i}),
+            "permissions": frozenset({s}),
+            "roles": frozenset({s}),
+            "role_permissions": empty,
+            "membership_roles": frozenset({i}),
+            "user_sessions": empty,
+            "refresh_tokens": empty,
+            "auth_audit_logs": frozenset({i}),
+        },
+    }
+
+    with _conn("postgres", "ERP_PG_SUPERPASS") as conn, conn.cursor() as cur:
+        for role, table_map in expected.items():
+            for tbl, allowed_ops in table_map.items():
+                for op in (s, i, u, d):
+                    # DELETE is table-only in PostgreSQL; S/I/U include column-scoped grants.
+                    fn = (
+                        "has_table_privilege"
+                        if op == "DELETE"
+                        else "has_any_column_privilege"
+                    )
+                    cur.execute(
+                        f"SELECT {fn}(%s, %s, %s);",
+                        (role, f"public.{tbl}", op),
+                    )
+                    actual_has = cur.fetchone() == (True,)
+                    expected_has = op in allowed_ops
+                    assert actual_has is expected_has, (
+                        f"Privilege mismatch: role={role} table={tbl} op={op} "
+                        f"actual={actual_has} expected={expected_has}"
+                    )
+
+
+def test_role_permissions_writes_denied_and_malformed_user_uuid() -> None:
+    with _conn("postgres", "ERP_PG_SUPERPASS") as admin_conn:
+        admin_conn.autocommit = True
+        with admin_conn.cursor() as acur:
+            fx = _seed_two_tenants(acur)
+            exp = datetime.now(UTC) + timedelta(days=7)
+            acur.execute(
+                "INSERT INTO public.user_sessions "
+                "(user_id, active_tenant_id, refresh_family_id, expires_at) "
+                "VALUES (%s, %s, pg_catalog.uuidv7(), %s);",
+                (fx["user_a"], fx["ta"], exp),
+            )
+
+        with _conn("erp_app", "ERP_PG_APP_PASSWORD") as app_conn:
+            with app_conn.cursor() as cur:
+                # role_permissions writes denied under Tenant A context.
+                cur.execute("SELECT set_config('app.tenant_id', %s, true);", (str(fx["ta"]),))
+                for stmt in (
+                    "INSERT INTO public.role_permissions (role_id, permission_id) "
+                    "VALUES (pg_catalog.uuidv7(), pg_catalog.uuidv7());",
+                    "UPDATE public.role_permissions SET permission_id = pg_catalog.uuidv7();",
+                    "DELETE FROM public.role_permissions;",
+                ):
+                    with pytest.raises(errors.InsufficientPrivilege):
+                        with app_conn.transaction():
+                            cur.execute(stmt)
+
+                # Tenant A + User B -> User B sees 0 sessions in Tenant A.
+                cur.execute("SELECT set_config('app.user_id', %s, true);", (str(fx["user_b"]),))
+                cur.execute("SELECT count(*) FROM public.user_sessions;")
+                assert cur.fetchone() == (0,)
+
+                # Malformed app.user_id fails closed with InvalidTextRepresentation.
+                cur.execute("SELECT set_config('app.user_id', 'not-a-user-uuid', true);")
+                with pytest.raises(errors.InvalidTextRepresentation):
+                    with app_conn.transaction():
+                        cur.execute("SELECT count(*) FROM public.user_sessions;")
+            app_conn.rollback()
