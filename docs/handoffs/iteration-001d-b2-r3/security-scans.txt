@@ -1,21 +1,24 @@
-# Iteration 001D-B2-R3 — Security Scan Evidence (AC-16, Unified Final)
+# Iteration 001D-B2-R3 — Security Scan Evidence (AC-16, Final Reconciled)
 
-## 1. Semgrep AC-16 Scan (GitHub Actions Linux Runner — PASSED, 26/26 Files)
+## 1. Semgrep AC-16 Scan (Immutable Digest Pinned — PASSED)
 - **Repository:** `https://github.com/buntywaghmare/TotalERP`
-- **Unified Tested Commit SHA:** `e6f255bde5152f2438176dc748f46f2d64be6386`
-- **Passing Run URL:** `https://github.com/buntywaghmare/TotalERP/actions/runs/49106196468`
-- **Job ID:** `151055251072` (`semgrep_ac16`) — **Conclusion: `success`**
-- **Artifact Uploaded:** `semgrep-ac16-evidence` (ID `16672339972`, `1947` bytes; contains `semgrep-ac16.json` + `semgrep-ac16.log`)
+- **Semgrep CI Commit SHA:** `30694db896bc08c168e45c6676c2d3e2ab190520`
+- **Semgrep Version:** `1.188.0`
+- **Immutable Image Reference:** `semgrep/semgrep:1.188.0@sha256:6b9720fe4840fd9469f9189ce61a8cfa5ff6200c786e7ef5a822c3ec58f880c8`
+- **Passing Run URL:** `https://github.com/buntywaghmare/TotalERP/actions/runs/49107494718`
+- **Job ID:** `151059364886` (`semgrep_ac16`) — **Conclusion: `success`**
+- **Artifact:** `semgrep-ac16-evidence` (ID `16672888695`, `1901` bytes)
 - **Rule Packs:** `p/python`, `p/security-audit`, `p/owasp-top-ten`, `p/secrets` (`--severity ERROR --severity WARNING --error --metrics=off`)
-- **Scope Override:** `.semgrepignore` (`:include .gitignore`, omitting `tests/`) so **all 26/26 tracked files** (`backend/app`, `backend/tests`, `backend/alembic`, `backend/scripts`) are scanned with **0 ignored test files**.
-- **CI Hardening:** Fail-closed JSON validation (separate `SEMGREP_EXIT_CODE` and `VAL_EXIT`, no `pipe | tee` masking exit codes).
-- **Zero suppressions:** Zero `# nosemgrep` comments added anywhere.
-- **AC-19 Note:** FastAPI `create_session` credential-verification static-analysis check remains a mandatory **`001D-B3`** gate.
+- **Coverage:** **26/26** tracked files (`backend/app`, `backend/tests`, `backend/alembic`, `backend/scripts`), **0 ignored**, **0 findings**, **0 errors**.
+- **Fail-Closed Validator:** `scripts/ci/validate_semgrep_report.py` (**6/6** negative/positive unit tests passing in `scripts/ci/test_validate_semgrep_report.py`).
+- **Zero suppressions:** No `# nosemgrep` comments added anywhere.
+- **Prior Run Reference:** `49107098259` (`e50f4c8`, version-tag pinned, also `success`).
 
-## 2. Trivy Explicit JSON + Source-File Secret Coverage (`0.77.0`)
-- **Secret scan (`trivy-secrets.json`):** `trivy fs --scanners secret --format json --output docs/handoffs/iteration-001d-b2-r3/trivy-secrets.json --exit-code 0 backend` → parsed **`results=1 vulns=0 secrets=0`** (exit `0`).
-- **Source-file secret scan proof (`trivy-secrets-scanned-files.txt`):** Extracted from `trivy fs --scanners secret --debug ... backend` (`TRIVY_DEBUG_EXIT=0`), confirming **18 non-cache backend source/migration/script/manifest files** (`alembic.ini`, `alembic/env.py`, `alembic/script.py.mako`, `0001_auth_rls_foundation.py`, `0002_erp_auth_functions.py`, all `app/**/*.py`, `pyproject.toml`, `scripts/bootstrap_db.sql`, `uv.lock`) were streamed through Trivy's 105-rule secret scanner.
-- **Vulnerability scan (`trivy-vulns.json`):** `trivy fs --scanners vuln --severity HIGH,CRITICAL --format json --output docs/handoffs/iteration-001d-b2-r3/trivy-vulns.json --exit-code 0 backend` → parsed **`results=1 vulns=0 secrets=0`** (exit `0`).
+## 2. Trivy Explicit JSON + Raw Debug Source-File Evidence (`0.77.0`)
+- **Secret scan (`trivy-secrets.json`):** `vulns=0 secrets=0` (exit `0`).
+- **Vulnerability scan (`trivy-vulns.json`):** `vulns=0 secrets=0` (exit `0`).
+- **Raw debug log (`trivy-secrets-debug.log`, 57,947 bytes):** Confirms **18 non-cache backend source/migration/script/manifest files** streamed through 105 secret rules (`trivy-secrets-scanned-files.txt`).
+- **Integrity manifest:** `trivy-evidence-sha256.txt` (all 4 SHA-256 hashes included & matched).
 
-## 3. `pip-audit`
-- Captured verbatim in `verification-output.txt`: `pip-audit --skip-editable` → exit `0`, `No known vulnerabilities found`.
+## 3. `pip-audit` (run at `e6f255b`)
+- `pip-audit --skip-editable` → exit `0`, `No known vulnerabilities found`.
