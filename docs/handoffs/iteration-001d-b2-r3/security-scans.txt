@@ -1,48 +1,21 @@
-# Iteration 001D-B2-R3 — Security Scan Evidence (AC-16, Final Refresh)
+# Iteration 001D-B2-R3 — Security Scan Evidence (AC-16, Unified Final)
 
-## 1. Semgrep AC-16 Scan (GitHub Actions Linux Runner — PASSED)
-- **Repository:** `https://github.com/buntywaghmare/TotalERP` (Recommendation noted: switch to Private in GitHub Settings)
-- **Branch:** `feat/iter-001d-b2-r3-semgrep-and-commit-integrity`
-- **Latest Passing Commit SHA (Fail-Closed JSON Validation):** `6c9bc014d983a85dc6772179b50cc871b58fb5f2`
-- **Passing Run URL (Latest, Hardened):** `https://github.com/buntywaghmare/TotalERP/actions/runs/49104893550`
-- **Job ID:** `151051137610` (`semgrep_ac16`) — **Conclusion: `success`**
-- **Artifact Uploaded:** `semgrep-ac16-evidence` (ID `16671434782`, `1860` bytes; contains `semgrep-ac16.json` + `semgrep-ac16.log`)
-- **Prior Passing Run:** `https://github.com/buntywaghmare/TotalERP/actions/runs/49103718216` (`a82f3c50f88f3df4be75e9db21cb02c6afe7c988`, Semgrep `1.188.0`, 233 rules, 17 targets, 0 findings, artifact `16671063886`)
-- **Prior Failed Runs (honest audit trail):**
-  - Run `49103033420` (`ee0b502`): `failure` (container `git` `safe.directory` check).
-  - Run `49103214139` (`74cf552`): `failure` (exit code `2` due to Bash-only `${PIPESTATUS[0]}` inside POSIX `/bin/sh`; human log confirmed Semgrep `1.188.0`, 233 rules, 17 targets, 0 findings).
-- **CI Hardening Applied in `6c9bc01`:**
-  - Removed `python3 ... | tee -a` pipeline so `python3` JSON-validation exit code is captured independently (`VAL_EXIT=$?`) and fails the job if `EXIT_CODE != 0` OR `VAL_EXIT != 0`.
-  - Artifact upload remains `if: always()`.
-  - Exact Semgrep command unchanged (4 rule packs: `p/python`, `p/security-audit`, `p/owasp-top-ten`, `p/secrets`, `--severity ERROR --severity WARNING --error --metrics=off --json-output=semgrep-ac16.json backend/app backend/tests backend/alembic backend/scripts`).
+## 1. Semgrep AC-16 Scan (GitHub Actions Linux Runner — PASSED, 26/26 Files)
+- **Repository:** `https://github.com/buntywaghmare/TotalERP`
+- **Unified Tested Commit SHA:** `e6f255bde5152f2438176dc748f46f2d64be6386`
+- **Passing Run URL:** `https://github.com/buntywaghmare/TotalERP/actions/runs/49106196468`
+- **Job ID:** `151055251072` (`semgrep_ac16`) — **Conclusion: `success`**
+- **Artifact Uploaded:** `semgrep-ac16-evidence` (ID `16672339972`, `1947` bytes; contains `semgrep-ac16.json` + `semgrep-ac16.log`)
+- **Rule Packs:** `p/python`, `p/security-audit`, `p/owasp-top-ten`, `p/secrets` (`--severity ERROR --severity WARNING --error --metrics=off`)
+- **Scope Override:** `.semgrepignore` (`:include .gitignore`, omitting `tests/`) so **all 26/26 tracked files** (`backend/app`, `backend/tests`, `backend/alembic`, `backend/scripts`) are scanned with **0 ignored test files**.
+- **CI Hardening:** Fail-closed JSON validation (separate `SEMGREP_EXIT_CODE` and `VAL_EXIT`, no `pipe | tee` masking exit codes).
+- **Zero suppressions:** Zero `# nosemgrep` comments added anywhere.
+- **AC-19 Note:** FastAPI `create_session` credential-verification static-analysis check remains a mandatory **`001D-B3`** gate.
 
-### Exact Semgrep Scope & 9 Ignored Files Inventory (`git ls-files`)
-- **Total tracked files in scan scope:** `26`
-- **Scanned non-test files (`17` — ALL application code, migrations, and scripts):**
-  - `backend/alembic/env.py`, `backend/alembic/script.py.mako`
-  - `backend/alembic/versions/0001_auth_rls_foundation.py`, `backend/alembic/versions/0002_erp_auth_functions.py`
-  - `backend/app/__init__.py`, `backend/app/core/__init__.py`, `backend/app/core/config.py`
-  - `backend/app/modules/__init__.py`, `backend/app/modules/audit/__init__.py`, `backend/app/modules/audit/validation.py`
-  - `backend/app/modules/authorization/__init__.py`, `backend/app/modules/authorization/policy.py`
-  - `backend/app/modules/identity/__init__.py`, `backend/app/modules/identity/security.py`
-  - `backend/scripts/bootstrap_db.sql`, `backend/scripts/run_disposable_pg18_tests.ps1`, `backend/scripts/test_launcher_failure_paths.ps1`
-- **Exact 9 files ignored by Semgrep's built-in default `.semgrepignore` (`tests/` directory pattern):**
-  1. `backend/tests/test_audit_validation.py`
-  2. `backend/tests/test_authorization_policy.py`
-  3. `backend/tests/test_config.py`
-  4. `backend/tests/test_env_smoke.py`
-  5. `backend/tests/test_identity_security.py`
-  6. `backend/tests/test_lifecycle_logic.py`
-  7. `backend/tests/test_pg_erp_auth_functions.py`
-  8. `backend/tests/test_pg_roles_bootstrap.py`
-  9. `backend/tests/test_pg_schema_rls.py`
-- **Confirmation:** **Zero** B2 implementation, migration, or bootstrap SQL files were excluded from Semgrep.
-- **Note on AC-19:** FastAPI `create_session` credential-verification static-analysis check remains a mandatory **`001D-B3`** gate.
-
-## 2. Trivy Explicit JSON Evidence (Tool `0.77.0`)
-- **Secret scan (`trivy-secrets.json`):** `trivy fs --scanners secret --format json --output docs/handoffs/iteration-001d-b2-r3/trivy-secrets.json --exit-code 0 backend` → **parsed: `results=1 vulns=0 secrets=0`** (exit `0`).
-- **Vulnerability scan (`trivy-vulns.json`):** `trivy fs --scanners vuln --severity HIGH,CRITICAL --format json --output docs/handoffs/iteration-001d-b2-r3/trivy-vulns.json --exit-code 0 backend` → **parsed: `results=1 vulns=0 secrets=0`** (exit `0`).
-- **Note:** Findings are verified from parsed JSON counts (`vulns=0`, `secrets=0`), not merely `--exit-code 0`.
+## 2. Trivy Explicit JSON + Source-File Secret Coverage (`0.77.0`)
+- **Secret scan (`trivy-secrets.json`):** `trivy fs --scanners secret --format json --output docs/handoffs/iteration-001d-b2-r3/trivy-secrets.json --exit-code 0 backend` → parsed **`results=1 vulns=0 secrets=0`** (exit `0`).
+- **Source-file secret scan proof (`trivy-secrets-scanned-files.txt`):** Extracted from `trivy fs --scanners secret --debug ... backend` (`TRIVY_DEBUG_EXIT=0`), confirming **18 non-cache backend source/migration/script/manifest files** (`alembic.ini`, `alembic/env.py`, `alembic/script.py.mako`, `0001_auth_rls_foundation.py`, `0002_erp_auth_functions.py`, all `app/**/*.py`, `pyproject.toml`, `scripts/bootstrap_db.sql`, `uv.lock`) were streamed through Trivy's 105-rule secret scanner.
+- **Vulnerability scan (`trivy-vulns.json`):** `trivy fs --scanners vuln --severity HIGH,CRITICAL --format json --output docs/handoffs/iteration-001d-b2-r3/trivy-vulns.json --exit-code 0 backend` → parsed **`results=1 vulns=0 secrets=0`** (exit `0`).
 
 ## 3. `pip-audit`
 - Captured verbatim in `verification-output.txt`: `pip-audit --skip-editable` → exit `0`, `No known vulnerabilities found`.
