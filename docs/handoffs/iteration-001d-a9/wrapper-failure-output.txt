@@ -1,0 +1,10 @@
+=== Native Windows Executable-Wrapper Failure Tests (001D-A9) ===
+ExitCode: 0
+
+CASE 1 pre-existing dir: exit=1 sentinel_intact=True PASS=True
+CASE 2 pre-existing manifest: exit=1 manifest_intact=True PASS=True
+CASE 3 initdb_fail (wrapper exit 2): launcher_exit=1 report_ok=True PASS=True
+CASE 4 readiness_timeout (wrapper exit 1): launcher_exit=1 stop_requested=True PASS=True
+CASE 5 stop_fail (wrapper exit 4): launcher_exit=1 manifest_kept=True recovery_logged=True PASS=True
+CASE 6 uv_fail (wrapper exit 6): launcher_exit=1 error_logged=True PASS=True
+WRAPPER_INVOCATIONS_RECORDED: 97
