@@ -279,7 +279,10 @@ def _run_bootstrap(superpass: str) -> subprocess.CompletedProcess[str]:
 
     approved_default_psql = r"C:\Program Files\PostgreSQL\18\bin\psql.exe"
     raw_psql = os.environ.get("ERP_PSQL_EXE", "").strip()
-    if raw_psql and str(Path(raw_psql).resolve(strict=False)).lower() != approved_default_psql.lower():
+    if (
+        raw_psql
+        and str(Path(raw_psql).resolve(strict=False)).lower() != approved_default_psql.lower()
+    ):
         raise RuntimeError(f"Refusing unapproved psql executable: {raw_psql!r}")
     if not Path(approved_default_psql).is_file():
         raise RuntimeError(f"Missing psql executable: {approved_default_psql}")
