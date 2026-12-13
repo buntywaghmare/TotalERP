@@ -1,0 +1,22 @@
+# Exclude vendored third-party skill bundles and generated directories from Graphify AST scans
+.agents/skills/banner-design/
+.agents/skills/brand/
+.agents/skills/design/
+.agents/skills/design-system/
+.agents/skills/slides/
+.agents/skills/ui-styling/
+.agents/skills/ui-ux-pro-max/
+
+# Dependencies, virtualenvs, and generated outputs
+node_modules/
+.venv/
+venv/
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+graphify-out/
+playwright-report/
+test-results/
+dist/
+build/
