@@ -239,6 +239,92 @@ def test_bootstrap_script_is_idempotent() -> None:
     assert result.returncode == 0, f"Idempotent rerun failed:\n{result.stderr}\n{result.stdout}"
 
 
+def _validate_disposable_cluster_params(
+    *,
+    disposable_flag: str,
+    dbname: str,
+    port: str,
+    data_directory: str,
+) -> None:
+    if disposable_flag != "1":
+        raise RuntimeError(
+            "Refusing cluster-wide role mutation: set ERP_PG_DISPOSABLE_TEST_CLUSTER=1."
+        )
+    if dbname.strip().lower() == "global_erp_dev":
+        raise RuntimeError("Refusing cluster-wide role mutation on shared DB 'global_erp_dev'.")
+    if port.strip() == "5432":
+        raise RuntimeError("Refusing cluster-wide role mutation on shared default port 5432.")
+    norm_dir = data_directory.replace("\\", "/").lower()
+    if "program files/postgresql/18/data" in norm_dir or "test-cluster" not in norm_dir:
+        raise RuntimeError(
+            "Refusing cluster-wide role mutation on non-disposable data_directory: "
+            f"{data_directory}"
+        )
+
+
+def _assert_disposable_cluster(conn: psycopg.Connection[tuple[object, ...]]) -> None:
+    with conn.cursor() as cur:
+        cur.execute("SELECT current_database();")
+        dbname = str((cur.fetchone() or ("",))[0])
+        cur.execute("SHOW port;")
+        port = str((cur.fetchone() or ("",))[0])
+        cur.execute("SHOW data_directory;")
+        data_dir = str((cur.fetchone() or ("",))[0])
+    _validate_disposable_cluster_params(
+        disposable_flag=os.environ.get("ERP_PG_DISPOSABLE_TEST_CLUSTER", ""),
+        dbname=dbname,
+        port=port,
+        data_directory=data_dir,
+    )
+
+
+def _assert_zero_managed_memberships(conn: psycopg.Connection[tuple[object, ...]]) -> None:
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT m_role.rolname AS member, g_role.rolname AS granted_role
+            FROM pg_catalog.pg_auth_members am
+            JOIN pg_catalog.pg_roles m_role ON m_role.oid = am.member
+            JOIN pg_catalog.pg_roles g_role ON g_role.oid = am.roleid
+            WHERE m_role.rolname = ANY(%s) OR g_role.rolname = ANY(%s);
+            """,
+            (list(EXPECTED_ROLES.keys()), list(EXPECTED_ROLES.keys())),
+        )
+        residual = cur.fetchall()
+    assert residual == [], f"Residual role memberships found: {residual}"
+
+
+def test_disposable_cluster_guard_blocks_shared_dev_settings() -> None:
+    with pytest.raises(RuntimeError, match="ERP_PG_DISPOSABLE_TEST_CLUSTER=1"):
+        _validate_disposable_cluster_params(
+            disposable_flag="0",
+            dbname="erp_role_test_disposable",
+            port="5433",
+            data_directory="C:/tmp/pg18-test-cluster",
+        )
+    with pytest.raises(RuntimeError, match="global_erp_dev"):
+        _validate_disposable_cluster_params(
+            disposable_flag="1",
+            dbname="global_erp_dev",
+            port="5433",
+            data_directory="C:/tmp/pg18-test-cluster",
+        )
+    with pytest.raises(RuntimeError, match="5432"):
+        _validate_disposable_cluster_params(
+            disposable_flag="1",
+            dbname="erp_role_test_disposable",
+            port="5432",
+            data_directory="C:/tmp/pg18-test-cluster",
+        )
+    with pytest.raises(RuntimeError, match="non-disposable data_directory"):
+        _validate_disposable_cluster_params(
+            disposable_flag="1",
+            dbname="erp_role_test_disposable",
+            port="5433",
+            data_directory=r"C:\Program Files\PostgreSQL\18\data",
+        )
+
+
 def test_bootstrap_fails_closed_on_unintended_membership() -> None:
     pw = _require_superpass()
     app_pw = os.environ.get("ERP_PG_APP_PASSWORD", "")
@@ -247,6 +333,7 @@ def test_bootstrap_fails_closed_on_unintended_membership() -> None:
 
     with _connect(SUPERUSER, pw) as admin_conn:
         admin_conn.autocommit = True
+        _assert_disposable_cluster(admin_conn)
         with admin_conn.cursor() as admin_cur:
             try:
                 # Seed an unintended privileged membership onto erp_app.
@@ -269,6 +356,7 @@ def test_bootstrap_fails_closed_on_unintended_membership() -> None:
                 assert "erp_app -> erp_auth_definer" in combined
             finally:
                 admin_cur.execute("REVOKE erp_auth_definer FROM erp_app;")
+        _assert_zero_managed_memberships(admin_conn)
 
     # After explicit cleanup, SET ROLE must fail again and bootstrap succeeds cleanly.
     with _connect("erp_app", app_pw) as app_conn:
@@ -283,12 +371,28 @@ def test_bootstrap_fails_closed_on_unintended_membership() -> None:
     )
 
 
+def test_cleanup_after_assertion_failure_leaves_zero_residuals() -> None:
+    pw = _require_superpass()
+    with _connect(SUPERUSER, pw) as admin_conn:
+        admin_conn.autocommit = True
+        _assert_disposable_cluster(admin_conn)
+        with pytest.raises(AssertionError, match="simulated mid-test failure"):
+            with admin_conn.cursor() as admin_cur:
+                try:
+                    admin_cur.execute("GRANT erp_provision_definer TO erp_app;")
+                    raise AssertionError("simulated mid-test failure")
+                finally:
+                    admin_cur.execute("REVOKE erp_provision_definer FROM erp_app;")
+        _assert_zero_managed_memberships(admin_conn)
+
+
 def test_bootstrap_ignores_unrelated_role_memberships() -> None:
     pw = _require_superpass()
     role_a = "_erp_test_unrel_a"
     role_b = "_erp_test_unrel_b"
     with _connect(SUPERUSER, pw) as admin_conn:
         admin_conn.autocommit = True
+        _assert_disposable_cluster(admin_conn)
         with admin_conn.cursor() as cur:
             try:
                 cur.execute(f"DROP ROLE IF EXISTS {role_a};")
