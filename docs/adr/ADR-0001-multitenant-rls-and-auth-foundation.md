@@ -1,6 +1,6 @@
 # ADR-0001: Multi-Tenant Auth & PostgreSQL 18 RLS Foundation
 
-**Status:** Proposed — Rev 5 (Pending Independent Review & Product Owner Gate 2 Sign-Off)  
+**Status:** Proposed — Rev 6 (Synchronized with `database-design.md`, `acceptance-criteria.md`, and `development-status.md`; pending independent review & Product Owner Gate 2 sign-off)  
 **Date:** 2026-12-13
 
 ## Context

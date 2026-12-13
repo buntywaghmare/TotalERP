@@ -17,6 +17,9 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 MIN_PASSWORD_LENGTH = 12
 MAX_PASSWORD_LENGTH = 128
 
+MIN_JWT_ACCESS_TTL_SECONDS = 60
+MAX_JWT_ACCESS_TTL_SECONDS = 900
+
 PROD_ARGON2_MEMORY_COST = 65536
 PROD_ARGON2_TIME_COST = 3
 PROD_ARGON2_PARALLELISM = 2
@@ -103,6 +106,13 @@ def encode_access_token(
     auth_version: int,
     ttl_seconds: int = 600,
 ) -> str:
+    if isinstance(ttl_seconds, bool) or not isinstance(ttl_seconds, int):
+        raise IdentitySecurityError("ttl_seconds must be an integer (not bool).")
+    if not (MIN_JWT_ACCESS_TTL_SECONDS <= ttl_seconds <= MAX_JWT_ACCESS_TTL_SECONDS):
+        raise IdentitySecurityError(
+            f"ttl_seconds must be between {MIN_JWT_ACCESS_TTL_SECONDS} "
+            f"and {MAX_JWT_ACCESS_TTL_SECONDS}."
+        )
     now = datetime.now(UTC)
     payload: dict[str, Any] = {
         "iss": issuer,
@@ -141,9 +151,22 @@ def decode_access_token(
             issuer=issuer,
             audience=audience,
             options={
-                "require": ["iss", "aud", "sub", "sid", "tid", "ver", "jti", "iat", "nbf", "exp"]
+                "require": [
+                    "iss",
+                    "aud",
+                    "sub",
+                    "sid",
+                    "tid",
+                    "ver",
+                    "jti",
+                    "iat",
+                    "nbf",
+                    "exp",
+                ]
             },
         )
+        if "oid" not in payload:
+            raise IdentitySecurityError("Missing required oid claim.")
         ver = payload["ver"]
         if not isinstance(ver, int) or isinstance(ver, bool) or ver < 1:
             raise IdentitySecurityError("Invalid auth version claim.")

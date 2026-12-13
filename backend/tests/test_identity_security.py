@@ -165,7 +165,38 @@ def test_rejects_wrong_audience_and_expired_token() -> None:
             issuer="https://auth.local",
             audience="other-api",
         )
-    expired = encode_access_token(
+    past = datetime.now(UTC) - timedelta(minutes=5)
+    expired = jwt.encode(
+        {
+            "iss": "https://auth.local",
+            "aud": "global-erp-api",
+            "sub": str(uuid4()),
+            "sid": str(uuid4()),
+            "tid": str(uuid4()),
+            "oid": None,
+            "ver": 1,
+            "jti": str(uuid4()),
+            "iat": int((past - timedelta(minutes=1)).timestamp()),
+            "nbf": int((past - timedelta(minutes=1)).timestamp()),
+            "exp": int(past.timestamp()),
+        },
+        priv,
+        algorithm="EdDSA",
+        headers={"kid": "k1"},
+    )
+    with pytest.raises(IdentitySecurityError):
+        decode_access_token(
+            token=expired,
+            public_keys={"k1": pub_pem},
+            issuer="https://auth.local",
+            audience="global-erp-api",
+        )
+
+
+@pytest.mark.parametrize("ttl", [60, 900])
+def test_jwt_ttl_boundaries_accepted(ttl: int) -> None:
+    priv, pub_pem = _keypair()
+    token = encode_access_token(
         private_key=priv,
         key_id="k1",
         issuer="https://auth.local",
@@ -175,12 +206,83 @@ def test_rejects_wrong_audience_and_expired_token() -> None:
         tenant_id=uuid4(),
         org_id=None,
         auth_version=1,
-        ttl_seconds=-10,
+        ttl_seconds=ttl,
+    )
+    claims = decode_access_token(
+        token=token,
+        public_keys={"k1": pub_pem},
+        issuer="https://auth.local",
+        audience="global-erp-api",
+    )
+    assert claims.oid is None
+
+
+@pytest.mark.parametrize("bad_ttl", [59, 901, -1, 0, 86400, True, False, "600", 60.5])
+def test_jwt_ttl_invalid_values_rejected(bad_ttl: object) -> None:
+    priv, _ = _keypair()
+    with pytest.raises(IdentitySecurityError, match="ttl_seconds"):
+        encode_access_token(
+            private_key=priv,
+            key_id="k1",
+            issuer="https://auth.local",
+            audience="global-erp-api",
+            user_id=uuid4(),
+            session_id=uuid4(),
+            tenant_id=uuid4(),
+            org_id=None,
+            auth_version=1,
+            ttl_seconds=bad_ttl,  # type: ignore[arg-type]
+        )
+
+
+def test_jwt_missing_oid_claim_rejected() -> None:
+    priv, pub_pem = _keypair()
+    now = datetime.now(UTC)
+    token_without_oid = jwt.encode(
+        {
+            "iss": "https://auth.local",
+            "aud": "global-erp-api",
+            "sub": str(uuid4()),
+            "sid": str(uuid4()),
+            "tid": str(uuid4()),
+            "ver": 1,
+            "jti": str(uuid4()),
+            "iat": int(now.timestamp()),
+            "nbf": int(now.timestamp()),
+            "exp": int((now + timedelta(minutes=5)).timestamp()),
+        },
+        priv,
+        algorithm="EdDSA",
+        headers={"kid": "k1"},
     )
     with pytest.raises(IdentitySecurityError):
         decode_access_token(
-            token=expired,
+            token=token_without_oid,
             public_keys={"k1": pub_pem},
             issuer="https://auth.local",
             audience="global-erp-api",
         )
+
+
+def test_jwt_non_null_uuid_oid_accepted() -> None:
+    priv, pub_pem = _keypair()
+    oid = uuid4()
+    token = encode_access_token(
+        private_key=priv,
+        key_id="k1",
+        issuer="https://auth.local",
+        audience="global-erp-api",
+        user_id=uuid4(),
+        session_id=uuid4(),
+        tenant_id=uuid4(),
+        org_id=oid,
+        auth_version=1,
+        ttl_seconds=600,
+    )
+    claims = decode_access_token(
+        token=token,
+        public_keys={"k1": pub_pem},
+        issuer="https://auth.local",
+        audience="global-erp-api",
+    )
+    assert claims.oid == oid
