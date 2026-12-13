@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import uuid
 from datetime import UTC, datetime, timedelta
 
 import psycopg
@@ -48,18 +49,19 @@ def _conn(user: str, pw_env: str) -> psycopg.Connection[tuple[object, ...]]:
 
 
 def _seed_two_tenants(cur: psycopg.Cursor[tuple[object, ...]]) -> dict[str, object]:
-    """Create Tenant A + Tenant B fixtures cleanly as bootstrap superuser."""
+    """Create isolated Tenant A + Tenant B fixtures with unique slugs/emails."""
+    sfx = uuid.uuid4().hex[:8]
     cur.execute(
-        "INSERT INTO public.tenants (slug, name) VALUES ('tenant-alpha-r1', 'Tenant Alpha') "
-        "RETURNING id;"
+        "INSERT INTO public.tenants (slug, name) VALUES (%s, 'Tenant Alpha') RETURNING id;",
+        (f"tenant-a-{sfx}",),
     )
     ta_row = cur.fetchone()
     assert ta_row is not None
     ta_id = ta_row[0]
 
     cur.execute(
-        "INSERT INTO public.tenants (slug, name) VALUES ('tenant-beta-r1', 'Tenant Beta') "
-        "RETURNING id;"
+        "INSERT INTO public.tenants (slug, name) VALUES (%s, 'Tenant Beta') RETURNING id;",
+        (f"tenant-b-{sfx}",),
     )
     tb_row = cur.fetchone()
     assert tb_row is not None
@@ -94,8 +96,8 @@ def _seed_two_tenants(cur: psycopg.Cursor[tuple[object, ...]]) -> dict[str, obje
 
     cur.execute(
         "INSERT INTO public.users (email, password_hash, full_name) "
-        "VALUES ('alice-r1@example.com', '$argon2id$v=19$m=65536,t=3,p=2$dummy$hash', 'Alice') "
-        "RETURNING id;"
+        "VALUES (%s, '$argon2id$v=19$m=65536,t=3,p=2$dummy$hash', 'Alice') RETURNING id;",
+        (f"alice-{sfx}@example.com",),
     )
     ua = cur.fetchone()
     assert ua is not None
@@ -103,8 +105,8 @@ def _seed_two_tenants(cur: psycopg.Cursor[tuple[object, ...]]) -> dict[str, obje
 
     cur.execute(
         "INSERT INTO public.users (email, password_hash, full_name) "
-        "VALUES ('bob-r1@example.com', '$argon2id$v=19$m=65536,t=3,p=2$dummy$hash', 'Bob') "
-        "RETURNING id;"
+        "VALUES (%s, '$argon2id$v=19$m=65536,t=3,p=2$dummy$hash', 'Bob') RETURNING id;",
+        (f"bob-{sfx}@example.com",),
     )
     ub = cur.fetchone()
     assert ub is not None
@@ -627,3 +629,274 @@ def test_complete_rev6_privilege_matrix() -> None:
             ):
                 with pytest.raises(errors.InsufficientPrivilege):
                     cur.execute(stmt)
+
+
+def test_pg_policies_catalog_matches_rev6_contract() -> None:
+    expected: dict[tuple[str, str], tuple[str, tuple[str, ...]]] = {
+        ("tenants", "tenants_app_read"): ("SELECT", ("erp_app",)),
+        ("tenants", "tenants_definer_read"): ("SELECT", ("erp_auth_definer",)),
+        ("tenants", "tenants_prov_insert"): ("INSERT", ("erp_provision_definer",)),
+        ("tenants", "tenants_prov_select"): ("SELECT", ("erp_provision_definer",)),
+        ("organizations", "org_app_read"): ("SELECT", ("erp_app",)),
+        ("organizations", "org_app_insert"): ("INSERT", ("erp_app",)),
+        ("organizations", "org_app_update"): ("UPDATE", ("erp_app",)),
+        ("organizations", "org_definer_read"): ("SELECT", ("erp_auth_definer",)),
+        ("organizations", "org_prov_root"): ("INSERT", ("erp_provision_definer",)),
+        ("organizations", "org_prov_read"): ("SELECT", ("erp_provision_definer",)),
+        ("users", "users_app_read"): ("SELECT", ("erp_app",)),
+        ("users", "users_definer_all"): ("ALL", ("erp_auth_definer",)),
+        ("tenant_memberships", "tm_app_read"): ("SELECT", ("erp_app",)),
+        ("tenant_memberships", "tm_definer_all"): ("ALL", ("erp_auth_definer",)),
+        ("tenant_memberships", "tm_prov_invite"): ("INSERT", ("erp_provision_definer",)),
+        ("tenant_memberships", "tm_prov_read"): ("SELECT", ("erp_provision_definer",)),
+        (
+            "permissions",
+            "perms_read_all",
+        ): ("SELECT", ("erp_app", "erp_auth_definer", "erp_provision_definer")),
+        ("permissions", "perms_migrator_seed"): ("ALL", ("erp_migrator",)),
+        ("roles", "roles_app_read"): ("SELECT", ("erp_app",)),
+        ("roles", "roles_definer_read"): ("SELECT", ("erp_auth_definer",)),
+        ("roles", "roles_definer_write"): ("ALL", ("erp_auth_definer",)),
+        ("roles", "roles_prov_read_sys"): ("SELECT", ("erp_provision_definer",)),
+        ("roles", "roles_migrator_seed"): ("ALL", ("erp_migrator",)),
+        ("role_permissions", "rp_app_read"): ("SELECT", ("erp_app",)),
+        ("role_permissions", "rp_definer_read"): ("SELECT", ("erp_auth_definer",)),
+        ("role_permissions", "rp_definer_write"): ("ALL", ("erp_auth_definer",)),
+        ("role_permissions", "rp_migrator_seed"): ("ALL", ("erp_migrator",)),
+        ("membership_roles", "mr_app_read"): ("SELECT", ("erp_app",)),
+        ("membership_roles", "mr_definer_all"): ("ALL", ("erp_auth_definer",)),
+        ("membership_roles", "mr_prov_insert"): ("INSERT", ("erp_provision_definer",)),
+        ("user_sessions", "sessions_app_read"): ("SELECT", ("erp_app",)),
+        ("user_sessions", "sessions_definer_all"): ("ALL", ("erp_auth_definer",)),
+        ("refresh_tokens", "rt_definer_all"): ("ALL", ("erp_auth_definer",)),
+        ("auth_audit_logs", "audit_app_read"): ("SELECT", ("erp_app",)),
+        ("auth_audit_logs", "audit_definer_insert"): ("INSERT", ("erp_auth_definer",)),
+        ("auth_audit_logs", "audit_prov_insert"): ("INSERT", ("erp_provision_definer",)),
+    }
+
+    with _conn("postgres", "ERP_PG_SUPERPASS") as conn, conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT tablename, policyname, cmd, roles::text[], qual, with_check
+            FROM pg_catalog.pg_policies
+            WHERE schemaname = 'public'
+            ORDER BY tablename, policyname;
+            """
+        )
+        rows = cur.fetchall()
+
+    actual: dict[tuple[str, str], tuple[str, tuple[str, ...]]] = {}
+    for tablename, policyname, cmd, roles, qual, with_check in rows:
+        key = (str(tablename), str(policyname))
+        assert isinstance(roles, list)
+        actual[key] = (str(cmd), tuple(sorted(str(r) for r in roles)))
+        # Ensure every erp_app policy on non-global tables has a tenant/user predicate.
+        if "erp_app" in actual[key][1] and str(tablename) != "permissions":
+            pred = f"{qual or ''} {with_check or ''}"
+            assert "app.tenant_id" in pred or "app.user_id" in pred, (
+                f"Policy {key} lacks app.tenant_id/app.user_id predicate: {pred}"
+            )
+            assert pred.strip() != "true", f"Policy {key} is broadened to USING/WITH CHECK (true)"
+
+    assert actual == expected
+
+
+def test_role_permissions_rls_isolation_direct_queries() -> None:
+    with _conn("postgres", "ERP_PG_SUPERPASS") as admin_conn:
+        admin_conn.autocommit = True
+        with admin_conn.cursor() as acur:
+            fx = _seed_two_tenants(acur)
+            acur.execute(
+                "INSERT INTO public.roles (tenant_id, code, name, is_system) "
+                "VALUES (%s, 'rp_alpha', 'Alpha RP', false) RETURNING id;",
+                (fx["ta"],),
+            )
+            ra = acur.fetchone()
+            assert ra is not None
+            role_a = ra[0]
+
+            acur.execute(
+                "INSERT INTO public.roles (tenant_id, code, name, is_system) "
+                "VALUES (%s, 'rp_beta', 'Beta RP', false) RETURNING id;",
+                (fx["tb"],),
+            )
+            rb = acur.fetchone()
+            assert rb is not None
+            role_b = rb[0]
+
+            acur.execute("SELECT id FROM public.permissions WHERE code = 'org:read';")
+            p_read = (acur.fetchone() or (None,))[0]
+            acur.execute("SELECT id FROM public.permissions WHERE code = 'org:manage';")
+            p_mgr = (acur.fetchone() or (None,))[0]
+            assert p_read is not None and p_mgr is not None
+
+            acur.execute(
+                "INSERT INTO public.role_permissions (role_id, permission_id) "
+                "VALUES (%s, %s), (%s, %s);",
+                (role_a, p_mgr, role_b, p_mgr),
+            )
+            acur.execute(
+                "SELECT id FROM public.roles WHERE is_system = true ORDER BY code;"
+            )
+            sys_role_ids = {r[0] for r in acur.fetchall()}
+
+        with _conn("erp_app", "ERP_PG_APP_PASSWORD") as app_conn, app_conn.cursor() as cur:
+            # Unset / empty tenant context: sees ONLY system role_permissions rows.
+            cur.execute("SELECT DISTINCT role_id FROM public.role_permissions;")
+            assert {r[0] for r in cur.fetchall()} == sys_role_ids
+
+            cur.execute("SELECT set_config('app.tenant_id', '', true);")
+            cur.execute("SELECT DISTINCT role_id FROM public.role_permissions;")
+            assert {r[0] for r in cur.fetchall()} == sys_role_ids
+
+            # Tenant A sees system roles + role_a, NOT role_b.
+            cur.execute("SELECT set_config('app.tenant_id', %s, true);", (str(fx["ta"]),))
+            cur.execute("SELECT DISTINCT role_id FROM public.role_permissions;")
+            seen_a = {r[0] for r in cur.fetchall()}
+            assert role_a in seen_a and role_b not in seen_a and sys_role_ids.issubset(seen_a)
+
+            # Tenant B sees system roles + role_b, NOT role_a.
+            cur.execute("SELECT set_config('app.tenant_id', %s, true);", (str(fx["tb"]),))
+            cur.execute("SELECT DISTINCT role_id FROM public.role_permissions;")
+            seen_b = {r[0] for r in cur.fetchall()}
+            assert role_b in seen_b and role_a not in seen_b and sys_role_ids.issubset(seen_b)
+
+
+def test_organization_positive_and_negative_updates_as_erp_app() -> None:
+    with _conn("postgres", "ERP_PG_SUPERPASS") as admin_conn:
+        admin_conn.autocommit = True
+        with admin_conn.cursor() as acur:
+            fx = _seed_two_tenants(acur)
+
+        with _conn("erp_app", "ERP_PG_APP_PASSWORD") as app_conn:
+            with app_conn.cursor() as cur:
+                cur.execute("SELECT set_config('app.tenant_id', %s, true);", (str(fx["ta"]),))
+                # Positive update on permitted columns of Tenant A non-root org.
+                cur.execute(
+                    "UPDATE public.organizations SET name = 'Alpha Sub Renamed', code = 'SUB1R', "
+                    "status = 'inactive', updated_at = now() WHERE id = %s;",
+                    (fx["org_a_sub"],),
+                )
+                assert cur.rowcount == 1
+
+                # Updating Tenant B org affects 0 rows (hidden by RLS).
+                cur.execute(
+                    "UPDATE public.organizations SET name = 'Hacked' WHERE id = %s;",
+                    (fx["org_b_root"],),
+                )
+                assert cur.rowcount == 0
+
+                # Updating protected columns (tenant_id, is_root) denied by column privileges.
+                with pytest.raises(errors.InsufficientPrivilege):
+                    with app_conn.transaction():
+                        cur.execute(
+                            "UPDATE public.organizations SET is_root = true WHERE id = %s;",
+                            (fx["org_a_sub"],),
+                        )
+                with pytest.raises(errors.InsufficientPrivilege):
+                    with app_conn.transaction():
+                        cur.execute(
+                            "UPDATE public.organizations SET tenant_id = %s WHERE id = %s;",
+                            (fx["tb"], fx["org_a_sub"]),
+                        )
+
+                # Deactivating or reparenting root org denied by trg_org_root_immutable.
+                with pytest.raises(errors.CheckViolation):
+                    with app_conn.transaction():
+                        cur.execute(
+                            "UPDATE public.organizations SET status = 'inactive' WHERE id = %s;",
+                            (fx["org_a_root"],),
+                        )
+                with pytest.raises(errors.CheckViolation):
+                    with app_conn.transaction():
+                        cur.execute(
+                            "UPDATE public.organizations SET parent_org_id = %s WHERE id = %s;",
+                            (fx["org_a_sub"], fx["org_a_root"]),
+                        )
+            app_conn.rollback()
+
+
+def test_independent_guc_context_matrix_and_malformed_uuids() -> None:
+    with _conn("postgres", "ERP_PG_SUPERPASS") as admin_conn:
+        admin_conn.autocommit = True
+        with admin_conn.cursor() as acur:
+            fx = _seed_two_tenants(acur)
+            exp = datetime.now(UTC) + timedelta(days=7)
+            acur.execute(
+                "INSERT INTO public.user_sessions "
+                "(user_id, active_tenant_id, refresh_family_id, expires_at) "
+                "VALUES (%s, %s, pg_catalog.uuidv7(), %s);",
+                (fx["user_a"], fx["ta"], exp),
+            )
+
+        with _conn("erp_app", "ERP_PG_APP_PASSWORD") as app_conn:
+            with app_conn.cursor() as cur:
+                # Tenant set, user unset: sees Tenant A users via membership, 0 sessions.
+                cur.execute("SELECT set_config('app.tenant_id', %s, true);", (str(fx["ta"]),))
+                cur.execute("SELECT id FROM public.users;")
+                assert [r[0] for r in cur.fetchall()] == [fx["user_a"]]
+                cur.execute("SELECT count(*) FROM public.user_sessions;")
+                assert cur.fetchone() == (0,)
+
+                # User set, tenant unset: documented self-user visibility; 0 sessions.
+                cur.execute("SELECT set_config('app.tenant_id', '', true);")
+                cur.execute("SELECT set_config('app.user_id', %s, true);", (str(fx["user_a"]),))
+                cur.execute("SELECT id FROM public.users;")
+                assert [r[0] for r in cur.fetchall()] == [fx["user_a"]]
+                cur.execute("SELECT count(*) FROM public.user_sessions;")
+                assert cur.fetchone() == (0,)
+
+                # Malformed UUID fails closed with InvalidTextRepresentation (no rows returned).
+                cur.execute("SELECT set_config('app.tenant_id', 'not-a-uuid', true);")
+                with pytest.raises(errors.InvalidTextRepresentation):
+                    with app_conn.transaction():
+                        cur.execute("SELECT count(*) FROM public.tenants;")
+            app_conn.rollback()
+
+
+def test_exhaustive_rev6_column_allowlists() -> None:
+    expected_app_users_select = {
+        "id",
+        "email",
+        "full_name",
+        "is_email_verified",
+        "status",
+        "created_at",
+        "updated_at",
+    }
+    expected_app_tm_select = {
+        "id",
+        "tenant_id",
+        "user_id",
+        "invited_email",
+        "status",
+        "auth_version",
+        "invited_by_user_id",
+        "created_at",
+        "updated_at",
+    }
+    expected_app_org_update = {"name", "code", "parent_org_id", "status", "updated_at"}
+    expected_app_org_insert = {"tenant_id", "parent_org_id", "code", "name", "is_root", "status"}
+
+    with _conn("postgres", "ERP_PG_SUPERPASS") as conn, conn.cursor() as cur:
+        def _cols_with_priv(role: str, table: str, priv: str) -> set[str]:
+            cur.execute(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_schema = 'public' AND table_name = %s;",
+                (table,),
+            )
+            cols = [str(r[0]) for r in cur.fetchall()]
+            allowed: set[str] = set()
+            for col in cols:
+                cur.execute(
+                    "SELECT has_column_privilege(%s, %s, %s, %s);",
+                    (role, f"public.{table}", col, priv),
+                )
+                if cur.fetchone() == (True,):
+                    allowed.add(col)
+            return allowed
+
+        assert _cols_with_priv("erp_app", "users", "SELECT") == expected_app_users_select
+        assert _cols_with_priv("erp_app", "tenant_memberships", "SELECT") == expected_app_tm_select
+        assert _cols_with_priv("erp_app", "organizations", "UPDATE") == expected_app_org_update
+        assert _cols_with_priv("erp_app", "organizations", "INSERT") == expected_app_org_insert
