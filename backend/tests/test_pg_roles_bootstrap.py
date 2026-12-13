@@ -20,6 +20,7 @@ PostgreSQL clusters from ever receiving cluster-wide role mutations.
 from __future__ import annotations
 
 import ipaddress
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -156,8 +157,46 @@ def _validate_disposable_cluster_identity(
         )
 
 
+def _load_and_validate_manifest(manifest_path: Path, expected_root: Path) -> dict[str, object]:
+    if not manifest_path.is_file() or manifest_path.is_symlink():
+        raise RuntimeError(f"Missing or unsafe cluster identity manifest: {manifest_path}")
+    raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise RuntimeError("Cluster identity manifest must be a JSON object.")
+    required = {
+        "marker",
+        "host",
+        "port",
+        "dbname",
+        "data_directory",
+        "pg_major_version",
+        "created_at",
+        "run_id",
+    }
+    missing = required - set(raw.keys())
+    if missing:
+        raise RuntimeError(f"Cluster identity manifest missing fields: {sorted(missing)}")
+    if not _is_loopback_host(str(raw["host"])):
+        raise RuntimeError("Manifest host must be loopback.")
+    if int(str(raw["port"])) != APPROVED_DISPOSABLE_PORT:
+        raise RuntimeError("Manifest port does not match anchored disposable port.")
+    if str(raw["dbname"]) != APPROVED_DISPOSABLE_DB:
+        raise RuntimeError("Manifest dbname does not match anchored disposable DB.")
+    if int(str(raw["pg_major_version"])) != 18:
+        raise RuntimeError("Manifest pg_major_version must be 18.")
+    if not str(raw["marker"]).startswith(CLUSTER_MARKER_PREFIX):
+        raise RuntimeError("Manifest marker has invalid prefix.")
+    m_data = Path(str(raw["data_directory"])).resolve(strict=False)
+    if m_data == expected_root or not m_data.is_relative_to(expected_root):
+        raise RuntimeError("Manifest data_directory is outside anchored root.")
+    return raw
+
+
 def _assert_disposable_cluster(conn: psycopg.Connection[tuple[object, ...]]) -> None:
     host, _, _, _ = _conn_params()
+    root = _anchored_disposable_root()
+    manifest_path = root / "cluster-identity.manifest"
+    manifest = _load_and_validate_manifest(manifest_path, root)
     with conn.cursor() as cur:
         cur.execute(
             """
@@ -176,6 +215,10 @@ def _assert_disposable_cluster(conn: psycopg.Connection[tuple[object, ...]]) -> 
     if row is None:
         raise RuntimeError("Failed to query live PostgreSQL cluster identity.")
     dbname, srv_addr, srv_port, cfg_port, data_dir, ver_num, db_comment = row
+    env_marker = os.environ.get("ERP_PG_DISPOSABLE_MARKER", "")
+    manifest_marker = str(manifest["marker"])
+    if env_marker and env_marker.strip() != manifest_marker.strip():
+        raise RuntimeError("Env marker disagrees with protected cluster identity manifest.")
     _validate_disposable_cluster_identity(
         disposable_flag=os.environ.get("ERP_PG_DISPOSABLE_TEST_CLUSTER", ""),
         conn_host=host,
@@ -185,8 +228,9 @@ def _assert_disposable_cluster(conn: psycopg.Connection[tuple[object, ...]]) -> 
         dbname=str(dbname),
         data_directory=str(data_dir),
         server_version_num=int(str(ver_num)),
-        expected_marker=os.environ.get("ERP_PG_DISPOSABLE_MARKER", ""),
+        expected_marker=manifest_marker,
         live_db_comment=None if db_comment is None else str(db_comment),
+        anchored_root=root,
     )
 
 
@@ -327,6 +371,39 @@ def test_caller_cannot_override_anchored_root_via_env(
             expected_marker=f"{CLUSTER_MARKER_PREFIX}abc",
             live_db_comment=f"{CLUSTER_MARKER_PREFIX}abc",
         )
+
+
+def test_manifest_validation_rejects_missing_and_mismatched(tmp_path: Path) -> None:
+    root = (tmp_path / "GlobalERP-Dev" / "disposable-pg-root").resolve(strict=False)
+    root.mkdir(parents=True)
+    mpath = root / "cluster-identity.manifest"
+
+    with pytest.raises(RuntimeError, match="Missing or unsafe cluster identity manifest"):
+        _load_and_validate_manifest(mpath, root)
+
+    valid_manifest = {
+        "marker": f"{CLUSTER_MARKER_PREFIX}12345",
+        "host": "127.0.0.1",
+        "port": 5433,
+        "dbname": APPROVED_DISPOSABLE_DB,
+        "data_directory": str(root / "pg18-test-cluster"),
+        "pg_major_version": 18,
+        "created_at": "2026-12-13T00:00:00Z",
+        "run_id": "run1",
+    }
+    mpath.write_text(json.dumps(valid_manifest), encoding="utf-8")
+    loaded = _load_and_validate_manifest(mpath, root)
+    assert loaded["marker"] == valid_manifest["marker"]
+
+    bad_port = dict(valid_manifest, port=5432)
+    mpath.write_text(json.dumps(bad_port), encoding="utf-8")
+    with pytest.raises(RuntimeError, match="Manifest port"):
+        _load_and_validate_manifest(mpath, root)
+
+    bad_dir = dict(valid_manifest, data_directory="C:/tmp/outside-root")
+    mpath.write_text(json.dumps(bad_dir), encoding="utf-8")
+    with pytest.raises(RuntimeError, match="outside anchored root"):
+        _load_and_validate_manifest(mpath, root)
 
 
 def test_run_bootstrap_refuses_without_flag_and_executes_zero_sql(
