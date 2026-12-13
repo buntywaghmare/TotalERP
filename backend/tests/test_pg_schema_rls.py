@@ -1,8 +1,7 @@
-"""Live PostgreSQL 18.7 schema, trigger, privilege & RLS tests (Iteration 001D-B1).
+"""Live PostgreSQL 18.7 schema, trigger, privilege & RLS tests (Iteration 001D-B1-R1).
 
-Exercises Alembic migration `0001_auth_rls_foundation` against a real disposable
-PostgreSQL 18.7 database (guarded cleanly by ERP_PG_HOST / ERP_PG_PORT / ERP_PG_DB
-supplied by the isolated test runner).
+Exercises Alembic migration `0001_auth_rls_foundation` against a fresh disposable
+PostgreSQL 18.7 database (ERP_PG_HOST / ERP_PG_PORT / ERP_PG_DB supplied by runner).
 """
 
 from __future__ import annotations
@@ -51,7 +50,7 @@ def _conn(user: str, pw_env: str) -> psycopg.Connection[tuple[object, ...]]:
 def _seed_two_tenants(cur: psycopg.Cursor[tuple[object, ...]]) -> dict[str, object]:
     """Create Tenant A + Tenant B fixtures cleanly as bootstrap superuser."""
     cur.execute(
-        "INSERT INTO public.tenants (slug, name) VALUES ('tenant-alpha-b1', 'Tenant Alpha') "
+        "INSERT INTO public.tenants (slug, name) VALUES ('tenant-alpha-r1', 'Tenant Alpha') "
         "RETURNING id;"
     )
     ta_row = cur.fetchone()
@@ -59,7 +58,7 @@ def _seed_two_tenants(cur: psycopg.Cursor[tuple[object, ...]]) -> dict[str, obje
     ta_id = ta_row[0]
 
     cur.execute(
-        "INSERT INTO public.tenants (slug, name) VALUES ('tenant-beta-b1', 'Tenant Beta') "
+        "INSERT INTO public.tenants (slug, name) VALUES ('tenant-beta-r1', 'Tenant Beta') "
         "RETURNING id;"
     )
     tb_row = cur.fetchone()
@@ -95,7 +94,7 @@ def _seed_two_tenants(cur: psycopg.Cursor[tuple[object, ...]]) -> dict[str, obje
 
     cur.execute(
         "INSERT INTO public.users (email, password_hash, full_name) "
-        "VALUES ('alice-b1@example.com', '$argon2id$v=19$m=65536,t=3,p=2$dummy$hash', 'Alice') "
+        "VALUES ('alice-r1@example.com', '$argon2id$v=19$m=65536,t=3,p=2$dummy$hash', 'Alice') "
         "RETURNING id;"
     )
     ua = cur.fetchone()
@@ -104,7 +103,7 @@ def _seed_two_tenants(cur: psycopg.Cursor[tuple[object, ...]]) -> dict[str, obje
 
     cur.execute(
         "INSERT INTO public.users (email, password_hash, full_name) "
-        "VALUES ('bob-b1@example.com', '$argon2id$v=19$m=65536,t=3,p=2$dummy$hash', 'Bob') "
+        "VALUES ('bob-r1@example.com', '$argon2id$v=19$m=65536,t=3,p=2$dummy$hash', 'Bob') "
         "RETURNING id;"
     )
     ub = cur.fetchone()
@@ -162,6 +161,28 @@ def test_all_11_tables_have_enable_and_force_rls() -> None:
         assert rls_force is True, f"{relname} missing FORCE ROW LEVEL SECURITY"
 
 
+def test_all_5_integrity_triggers_installed() -> None:
+    expected = {
+        ("auth_audit_logs", "trg_auth_audit_immutable"),
+        ("membership_roles", "trg_membership_roles_scope"),
+        ("roles", "trg_roles_immutable_scope"),
+        ("organizations", "trg_org_root_immutable"),
+        ("organizations", "trg_org_no_cycle"),
+    }
+    with _conn("postgres", "ERP_PG_SUPERPASS") as conn, conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT c.relname, t.tgname
+            FROM pg_catalog.pg_trigger t
+            JOIN pg_catalog.pg_class c ON c.oid = t.tgrelid
+            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'public' AND NOT t.tgisinternal;
+            """
+        )
+        found = {(str(r[0]), str(r[1])) for r in cur.fetchall()}
+    assert expected.issubset(found)
+
+
 def test_system_roles_and_sensitive_permissions_seeded() -> None:
     with _conn("postgres", "ERP_PG_SUPERPASS") as conn, conn.cursor() as cur:
         cur.execute("SELECT code FROM public.roles WHERE is_system = true ORDER BY code;")
@@ -211,7 +232,6 @@ def test_root_org_integrity_and_cycle_prevention() -> None:
             ra = fx["org_a_root"]
             sa = fx["org_a_sub"]
 
-            # Second root in same tenant rejected by partial unique index.
             with pytest.raises(errors.UniqueViolation):
                 with conn.transaction():
                     cur.execute(
@@ -220,7 +240,6 @@ def test_root_org_integrity_and_cycle_prevention() -> None:
                         (ta,),
                     )
 
-            # Root cannot be deleted, demoted, deactivated, or reparented.
             with pytest.raises(errors.CheckViolation):
                 with conn.transaction():
                     cur.execute("DELETE FROM public.organizations WHERE id = %s;", (ra,))
@@ -243,7 +262,6 @@ def test_root_org_integrity_and_cycle_prevention() -> None:
                         (sa, ra),
                     )
 
-            # Cross-tenant parent org rejected by composite FK.
             with pytest.raises(errors.ForeignKeyViolation):
                 with conn.transaction():
                     cur.execute(
@@ -253,7 +271,6 @@ def test_root_org_integrity_and_cycle_prevention() -> None:
                         (ta, fx["org_b_root"]),
                     )
 
-            # Cycle A -> B -> A rejected by trg_org_no_cycle.
             cur.execute(
                 "INSERT INTO public.organizations "
                 "(tenant_id, parent_org_id, code, name, is_root) "
@@ -284,7 +301,6 @@ def test_cross_tenant_role_and_refresh_family_integrity() -> None:
             assert rb_row is not None
             role_b = rb_row[0]
 
-            # Cross-tenant custom role assignment rejected by trg_membership_roles_scope.
             with pytest.raises(errors.CheckViolation):
                 with conn.transaction():
                     cur.execute(
@@ -293,7 +309,6 @@ def test_cross_tenant_role_and_refresh_family_integrity() -> None:
                         (fx["ta"], fx["mem_a"], role_b),
                     )
 
-            # roles.tenant_id and is_system are immutable.
             with pytest.raises(errors.CheckViolation):
                 with conn.transaction():
                     cur.execute(
@@ -307,14 +322,13 @@ def test_cross_tenant_role_and_refresh_family_integrity() -> None:
                         (role_b,),
                     )
 
-            # Unaccepted invite can transition to 'revoked' with user_id NULL.
             cur.execute(
                 "INSERT INTO public.tenant_memberships "
                 "(tenant_id, invited_email, invite_token_hash, invite_expires_at, status) "
-                "VALUES (%s, 'new-b1@example.com', %s, %s, 'invited') RETURNING id;",
+                "VALUES (%s, 'new-r1@example.com', %s, %s, 'invited') RETURNING id;",
                 (
                     fx["ta"],
-                    hashlib.sha256(b"tok1").digest(),
+                    hashlib.sha256(b"tok1-r1").digest(),
                     datetime.now(UTC) + timedelta(hours=24),
                 ),
             )
@@ -327,7 +341,6 @@ def test_cross_tenant_role_and_refresh_family_integrity() -> None:
                 (inv_row[0],),
             )
 
-            # Same-family replacement FK on refresh_tokens.
             exp = datetime.now(UTC) + timedelta(days=7)
             cur.execute(
                 "INSERT INTO public.user_sessions "
@@ -348,7 +361,7 @@ def test_cross_tenant_role_and_refresh_family_integrity() -> None:
             cur.execute(
                 "INSERT INTO public.refresh_tokens (session_id, family_id, token_hash, expires_at) "
                 "VALUES (%s, %s, %s, %s) RETURNING id;",
-                (s2[0], s2[1], hashlib.sha256(b"rt2").digest(), exp),
+                (s2[0], s2[1], hashlib.sha256(b"rt2-r1").digest(), exp),
             )
             rt2_row = cur.fetchone()
             assert rt2_row is not None
@@ -358,7 +371,7 @@ def test_cross_tenant_role_and_refresh_family_integrity() -> None:
                         "INSERT INTO public.refresh_tokens "
                         "(session_id, family_id, token_hash, expires_at, replaced_by_id) "
                         "VALUES (%s, %s, %s, %s, %s);",
-                        (s1[0], s1[1], hashlib.sha256(b"rt1").digest(), exp, rt2_row[0]),
+                        (s1[0], s1[1], hashlib.sha256(b"rt1-r1").digest(), exp, rt2_row[0]),
                     )
         conn.rollback()
 
@@ -385,103 +398,232 @@ def test_audit_log_is_immutable() -> None:
         conn.rollback()
 
 
-def test_fail_closed_rls_and_cross_tenant_isolation() -> None:
+def test_fail_closed_rls_and_cross_tenant_isolation_all_tables() -> None:
     with _conn("postgres", "ERP_PG_SUPERPASS") as admin_conn:
         admin_conn.autocommit = True
         with admin_conn.cursor() as acur:
             fx = _seed_two_tenants(acur)
+            exp = datetime.now(UTC) + timedelta(days=7)
+            acur.execute(
+                "INSERT INTO public.roles (tenant_id, code, name, is_system) "
+                "VALUES (%s, 'alpha_custom', 'Alpha Custom', false), "
+                "(%s, 'beta_custom', 'Beta Custom', false);",
+                (fx["ta"], fx["tb"]),
+            )
+            acur.execute(
+                "INSERT INTO public.user_sessions "
+                "(user_id, active_tenant_id, refresh_family_id, expires_at) "
+                "VALUES (%s, %s, pg_catalog.uuidv7(), %s), (%s, %s, pg_catalog.uuidv7(), %s);",
+                (fx["user_a"], fx["ta"], exp, fx["user_b"], fx["tb"], exp),
+            )
             acur.execute(
                 "INSERT INTO public.auth_audit_logs (tenant_id, event_type, severity) "
                 "VALUES (%s, 'auth.login.succeeded', 'INFO'), "
                 "(%s, 'auth.login.succeeded', 'INFO');",
                 (fx["ta"], fx["tb"]),
             )
-        try:
-            with _conn("erp_app", "ERP_PG_APP_PASSWORD") as app_conn:
-                with app_conn.cursor() as cur:
-                    # Unset app.tenant_id returns 0 rows on all tenant-scoped tables.
-                    for tbl in TENANT_SCOPED_TABLES_FOR_APP:
-                        cur.execute(f"SELECT count(*) FROM public.{tbl};")
-                        assert cur.fetchone() == (0,), f"{tbl} leaked rows with unset tenant_id"
+            acur.execute(
+                "SELECT id FROM public.roles WHERE is_system = true AND code = 'org_viewer';"
+            )
+            viewer_row = acur.fetchone()
+            assert viewer_row is not None
+            acur.execute(
+                "INSERT INTO public.membership_roles (tenant_id, membership_id, role_id) "
+                "VALUES (%s, %s, %s), (%s, %s, %s);",
+                (fx["ta"], fx["mem_a"], viewer_row[0], fx["tb"], fx["mem_b"], viewer_row[0]),
+            )
 
-                    # Empty string app.tenant_id also returns 0 rows.
-                    cur.execute("SELECT set_config('app.tenant_id', '', true);")
-                    for tbl in TENANT_SCOPED_TABLES_FOR_APP:
-                        cur.execute(f"SELECT count(*) FROM public.{tbl};")
-                        assert cur.fetchone() == (0,), f"{tbl} leaked rows with empty tenant_id"
+        with _conn("erp_app", "ERP_PG_APP_PASSWORD") as app_conn:
+            with app_conn.cursor() as cur:
+                # 1. Unset app.tenant_id / app.user_id fails closed on tenant & session tables.
+                for tbl in (*TENANT_SCOPED_TABLES_FOR_APP, "users", "user_sessions"):
+                    cur.execute(f"SELECT count(*) FROM public.{tbl};")
+                    assert cur.fetchone() == (0,), f"{tbl} leaked rows with unset context"
 
-                    # Setting Tenant A allows reading ONLY Tenant A rows.
-                    cur.execute("SELECT set_config('app.tenant_id', %s, true);", (str(fx["ta"]),))
-                    cur.execute("SELECT id FROM public.tenants;")
-                    assert [r[0] for r in cur.fetchall()] == [fx["ta"]]
+                # 2. Global system roles & permissions remain intentionally visible.
+                cur.execute("SELECT count(*) FROM public.permissions;")
+                assert int(str((cur.fetchone() or (0,))[0])) >= 8
+                cur.execute("SELECT code FROM public.roles ORDER BY code;")
+                assert [r[0] for r in cur.fetchall()] == ["org_viewer", "tenant_owner"]
 
-                    cur.execute("SELECT tenant_id FROM public.organizations;")
-                    assert all(r[0] == fx["ta"] for r in cur.fetchall())
+                # 3. Empty string context also fails closed.
+                cur.execute("SELECT set_config('app.tenant_id', '', true);")
+                cur.execute("SELECT set_config('app.user_id', '', true);")
+                for tbl in (*TENANT_SCOPED_TABLES_FOR_APP, "users", "user_sessions"):
+                    cur.execute(f"SELECT count(*) FROM public.{tbl};")
+                    assert cur.fetchone() == (0,), f"{tbl} leaked rows with empty context"
 
-                    # Cannot insert is_root = true as erp_app.
-                    with pytest.raises(errors.InsufficientPrivilege):
-                        with app_conn.transaction():
-                            cur.execute(
-                                "INSERT INTO public.organizations (tenant_id, code, name, is_root) "
-                                "VALUES (%s, 'BADROOT', 'Bad', true);",
-                                (fx["ta"],),
-                            )
+                # 4. Scoped to Tenant A + User A: sees ONLY Tenant A / User A rows.
+                cur.execute("SELECT set_config('app.tenant_id', %s, true);", (str(fx["ta"]),))
+                cur.execute("SELECT set_config('app.user_id', %s, true);", (str(fx["user_a"]),))
 
-                    # Cannot insert org for Tenant B while scoped to Tenant A.
-                    with pytest.raises(errors.InsufficientPrivilege):
-                        with app_conn.transaction():
-                            cur.execute(
-                                "INSERT INTO public.organizations (tenant_id, code, name, is_root) "
-                                "VALUES (%s, 'XBAD', 'Cross', false);",
-                                (fx["tb"],),
-                            )
-        finally:
-            with admin_conn.cursor() as acur:
-                acur.execute(
-                    "DELETE FROM public.tenant_memberships WHERE tenant_id IN (%s, %s);",
-                    (fx["ta"], fx["tb"]),
+                cur.execute("SELECT id FROM public.tenants;")
+                assert [r[0] for r in cur.fetchall()] == [fx["ta"]]
+
+                cur.execute("SELECT tenant_id FROM public.organizations;")
+                orgs = cur.fetchall()
+                assert len(orgs) >= 1 and all(r[0] == fx["ta"] for r in orgs)
+
+                cur.execute("SELECT id FROM public.users;")
+                assert [r[0] for r in cur.fetchall()] == [fx["user_a"]]
+
+                cur.execute("SELECT tenant_id FROM public.tenant_memberships;")
+                assert [r[0] for r in cur.fetchall()] == [fx["ta"]]
+
+                cur.execute("SELECT tenant_id FROM public.membership_roles;")
+                assert [r[0] for r in cur.fetchall()] == [fx["ta"]]
+
+                cur.execute("SELECT active_tenant_id, user_id FROM public.user_sessions;")
+                assert cur.fetchall() == [(fx["ta"], fx["user_a"])]
+
+                cur.execute("SELECT code FROM public.roles WHERE is_system = false;")
+                assert [r[0] for r in cur.fetchall()] == ["alpha_custom"]
+
+                cur.execute("SELECT tenant_id FROM public.auth_audit_logs;")
+                assert [r[0] for r in cur.fetchall()] == [fx["ta"]]
+
+                # 5. User A in Tenant B sees 0 sessions (active tenant mismatch).
+                cur.execute("SELECT set_config('app.tenant_id', %s, true);", (str(fx["tb"]),))
+                cur.execute("SELECT count(*) FROM public.user_sessions;")
+                assert cur.fetchone() == (0,)
+
+                # 6. Restore Tenant A: permitted non-root org INSERT works; root/cross-tenant fail.
+                cur.execute("SELECT set_config('app.tenant_id', %s, true);", (str(fx["ta"]),))
+                cur.execute(
+                    "INSERT INTO public.organizations "
+                    "(tenant_id, parent_org_id, code, name, is_root) "
+                    "VALUES (%s, %s, 'OKSUB', 'Valid Sub', false);",
+                    (fx["ta"], fx["org_a_root"]),
                 )
-                acur.execute(
-                    "DELETE FROM public.users WHERE id IN (%s, %s);",
-                    (fx["user_a"], fx["user_b"]),
-                )
-                acur.execute(
-                    "DELETE FROM public.organizations WHERE tenant_id IN (%s, %s) "
-                    "AND is_root = false;",
-                    (fx["ta"], fx["tb"]),
-                )
-                # Note: auth_audit_logs and root orgs are immutable by trigger;
-                # disposable DB is dropped after the test run.
+                with pytest.raises(errors.InsufficientPrivilege):
+                    with app_conn.transaction():
+                        cur.execute(
+                            "INSERT INTO public.organizations (tenant_id, code, name, is_root) "
+                            "VALUES (%s, 'BADROOT', 'Bad', true);",
+                            (fx["ta"],),
+                        )
+                with pytest.raises(errors.InsufficientPrivilege):
+                    with app_conn.transaction():
+                        cur.execute(
+                            "INSERT INTO public.organizations (tenant_id, code, name, is_root) "
+                            "VALUES (%s, 'XBAD', 'Cross', false);",
+                            (fx["tb"],),
+                        )
 
 
-def test_column_and_table_privilege_matrix() -> None:
+def test_complete_rev6_privilege_matrix() -> None:
+    with _conn("postgres", "ERP_PG_SUPERPASS") as conn, conn.cursor() as cur:
+        # 1. PUBLIC holds ZERO privileges on all 11 tables.
+        for tbl in ALL_TABLES:
+            for priv in ("SELECT", "INSERT", "UPDATE", "DELETE"):
+                cur.execute(
+                    "SELECT has_table_privilege('public', %s, %s);",
+                    (f"public.{tbl}", priv),
+                )
+                assert cur.fetchone() == (False,), f"PUBLIC unexpectedly has {priv} on {tbl}"
+
+        # 2. erp_provisioner holds ZERO direct privileges on all 11 tables.
+        for tbl in ALL_TABLES:
+            for priv in ("SELECT", "INSERT", "UPDATE", "DELETE"):
+                cur.execute(
+                    "SELECT has_table_privilege('erp_provisioner', %s, %s);",
+                    (f"public.{tbl}", priv),
+                )
+                assert cur.fetchone() == (False,), (
+                    f"erp_provisioner unexpectedly has {priv} on {tbl}"
+                )
+
+        # 3. erp_app sensitive column exclusions & zero access on refresh_tokens.
+        for col in ("invite_token_hash", "invite_expires_at"):
+            cur.execute(
+                "SELECT has_column_privilege("
+                "'erp_app', 'public.tenant_memberships', %s, 'SELECT');",
+                (col,),
+            )
+            assert cur.fetchone() == (False,)
+        for col in ("password_hash", "failed_login_count", "locked_until"):
+            cur.execute(
+                "SELECT has_column_privilege('erp_app', 'public.users', %s, 'SELECT');",
+                (col,),
+            )
+            assert cur.fetchone() == (False,)
+        for priv in ("SELECT", "INSERT", "UPDATE", "DELETE"):
+            cur.execute(
+                "SELECT has_table_privilege('erp_app', 'public.refresh_tokens', %s);",
+                (priv,),
+            )
+            assert cur.fetchone() == (False,)
+
+        # 4. erp_app cannot write to restricted tables.
+        for tbl in (
+            "tenants",
+            "users",
+            "tenant_memberships",
+            "permissions",
+            "roles",
+            "role_permissions",
+            "membership_roles",
+            "user_sessions",
+            "refresh_tokens",
+            "auth_audit_logs",
+        ):
+            for priv in ("INSERT", "UPDATE", "DELETE"):
+                cur.execute(
+                    "SELECT has_table_privilege('erp_app', %s, %s);",
+                    (f"public.{tbl}", priv),
+                )
+                assert cur.fetchone() == (False,), f"erp_app unexpectedly has {priv} on {tbl}"
+
+        # 5. erp_auth_definer narrow grants per Rev 6 §2.
+        cur.execute(
+            "SELECT has_column_privilege("
+            "'erp_auth_definer', 'public.users', 'password_hash', 'SELECT'), "
+            "has_column_privilege('erp_auth_definer', 'public.users', 'password_hash', 'UPDATE'), "
+            "has_table_privilege('erp_auth_definer', 'public.users', 'DELETE'), "
+            "has_table_privilege('erp_auth_definer', 'public.auth_audit_logs', 'INSERT'), "
+            "has_table_privilege('erp_auth_definer', 'public.auth_audit_logs', 'SELECT'), "
+            "has_table_privilege('erp_auth_definer', 'public.refresh_tokens', 'DELETE');"
+        )
+        assert cur.fetchone() == (True, True, False, True, False, False)
+
+        # 6. erp_provision_definer narrow grants per Rev 6 §2.
+        for tbl, expected_ins in (
+            ("tenants", True),
+            ("organizations", True),
+            ("tenant_memberships", True),
+            ("membership_roles", True),
+            ("auth_audit_logs", True),
+            ("users", False),
+            ("roles", False),
+            ("role_permissions", False),
+            ("user_sessions", False),
+            ("refresh_tokens", False),
+        ):
+            cur.execute(
+                "SELECT has_table_privilege('erp_provision_definer', %s, 'INSERT');",
+                (f"public.{tbl}",),
+            )
+            assert cur.fetchone() == (expected_ins,), (
+                f"erp_provision_definer INSERT mismatch on {tbl}"
+            )
+
+        cur.execute(
+            "SELECT has_table_privilege("
+            "'erp_provision_definer', 'public.auth_audit_logs', 'SELECT'), "
+            "has_table_privilege('erp_provision_definer', 'public.users', 'SELECT');"
+        )
+        assert cur.fetchone() == (False, False)
+
+    # 7. Real runtime denial checks as erp_app.
     with _conn("erp_app", "ERP_PG_APP_PASSWORD") as app_conn:
         app_conn.autocommit = True
         with app_conn.cursor() as cur:
-            # erp_app CANNOT read invite_token_hash / invite_expires_at / password_hash.
-            with pytest.raises(errors.InsufficientPrivilege):
-                cur.execute("SELECT invite_token_hash FROM public.tenant_memberships LIMIT 1;")
-            with pytest.raises(errors.InsufficientPrivilege):
-                cur.execute("SELECT invite_expires_at FROM public.tenant_memberships LIMIT 1;")
-            with pytest.raises(errors.InsufficientPrivilege):
-                cur.execute("SELECT password_hash FROM public.users LIMIT 1;")
-            # erp_app has ZERO access to refresh_tokens.
-            with pytest.raises(errors.InsufficientPrivilege):
-                cur.execute("SELECT 1 FROM public.refresh_tokens LIMIT 1;")
-            # erp_app cannot write directly to restricted tables.
             for stmt in (
+                "SELECT invite_token_hash FROM public.tenant_memberships LIMIT 1;",
+                "SELECT password_hash FROM public.users LIMIT 1;",
+                "SELECT 1 FROM public.refresh_tokens LIMIT 1;",
                 "INSERT INTO public.roles (code, name, is_system) VALUES ('x', 'X', false);",
-                "DELETE FROM public.membership_roles WHERE false;",
-                "DELETE FROM public.user_sessions WHERE false;",
                 "INSERT INTO public.auth_audit_logs (event_type, severity) VALUES ('x', 'INFO');",
             ):
                 with pytest.raises(errors.InsufficientPrivilege):
                     cur.execute(stmt)
-
-    # erp_provisioner holds ZERO direct table privileges on all 11 tables.
-    with _conn("erp_provisioner", "ERP_PG_PROVISIONER_PASSWORD") as prov_conn:
-        prov_conn.autocommit = True
-        with prov_conn.cursor() as cur:
-            for tbl in ALL_TABLES:
-                with pytest.raises(errors.InsufficientPrivilege):
-                    cur.execute(f"SELECT 1 FROM public.{tbl} LIMIT 1;")

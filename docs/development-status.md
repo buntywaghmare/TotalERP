@@ -2,17 +2,17 @@
 
 **Last Updated:** 2026-12-13  
 **Design Revision:** **Rev 6** (`database-design.md`, `acceptance-criteria.md`, `ADR-0001`)  
-**Active Branch:** `feat/iter-001d-b-auth-rls-foundation`  
-**Parent Commit:** `b364ae1` (`docs(review): archive ChatGPT review for iteration 001d-a9`)
+**Active Branch:** `feat/iter-001d-b1-r1-rls-matrix`  
+**Parent Commit:** `3d2605f` (`docs(review): archive ChatGPT review for iteration 001d-b1`)
 
 ## Completed / In-Review Iterations
 - **Iterations 001 → 001C-R2 (`b50d0b4`):** Pure-Python security foundation (**61/61 unit tests APPROVED & independently reproduced**).
-- **Iteration 001D-A (`A` → `A9`, closed with documented harness limitations):** Native PG 18.7 installed (`localhost:5432`, `global_erp_dev` UTF8), 5-role bootstrap (`bootstrap_db.sql`, zero defects), anchored disposable cluster launcher (`5433`), 6/6 `.cmd` wrapper tests passed, 87/87 live tests passed.
-- **Iteration 001D-B1 (`feat/iter-001d-b-auth-rls-foundation`, pending independent ChatGPT review):**
-  - Pinned `sqlalchemy==2.1.10` + `alembic==1.20.1` (`backend/uv.lock`).
-  - Implemented `backend/alembic/versions/0001_auth_rls_foundation.py`: 11 tables (PG18 `uuidv7()`), composite FKs, partial unique indexes, 5 integrity triggers, global system-role/permission seed, exact Rev 6 §2 privilege matrix, `ENABLE` + `FORCE ROW LEVEL SECURITY` + exact Rev 6 §4 policies.
-  - Added live PG 18.7 tests (`backend/tests/test_pg_schema_rls.py`).
-  - Verification: `uv sync --locked --extra dev` (0), `alembic upgrade head` (0), `pytest -v` (**95/95 passed**), `ruff check app tests alembic` (0), `mypy --strict app tests` (0, 18 files), `pip-audit --skip-editable` (0).
+- **Iteration 001D-A (`A` → `A9`, closed with documented harness limitations):** Native PG 18.7 (`localhost:5432`), 5-role bootstrap (`bootstrap_db.sql`), disposable cluster (`5433`).
+- **Iteration 001D-B1 (`2f6403f` / `d4e2d51` / `3d2605f`):** 11 Rev 6 tables, 5 triggers, grants, `ENABLE` + `FORCE RLS`, global seed (**72 offline tests independently passed**).
+- **Iteration 001D-B1-R1 (`feat/iter-001d-b1-r1-rls-matrix`, pending independent ChatGPT review):**
+  - Expanded live Rev 6 §2 privilege-matrix test (`PUBLIC`, `erp_provisioner`, `erp_app`, `erp_auth_definer`, `erp_provision_definer`), full RLS isolation test (all 11 tables + `app.user_id` + global visibility), 5-trigger check, and disposable `upgrade -> downgrade -> upgrade` round-trip.
+  - Corrected dependency wording (`pyproject.toml` ranges, `uv.lock` exact versions).
+  - All 8 checks exited `0`: `uv sync --locked --extra dev`, `alembic upgrade head` (1st), `alembic downgrade base`, `alembic upgrade head` (2nd), `pytest -v` (**96/96 passed**), `ruff check app tests alembic`, `mypy --strict app tests`, `pip-audit --skip-editable`.
 
-## Next Increment: Iteration 001D-B2
-- Alembic migration `0002_erp_auth_functions.py` (all **23 approved `erp_auth.*` `SECURITY DEFINER` functions** per Rev 6 §5) + live PostgreSQL 18.7 **`SEC-01`–`SEC-35`** integration test suite.
+## Next Increment (After B1-R1 Approval): Iteration 001D-B2
+- Alembic migration `0002_erp_auth_functions.py` (**23 approved `erp_auth.*` `SECURITY DEFINER` functions**) + live PostgreSQL 18.7 **`SEC-01`–`SEC-35`** tests.
