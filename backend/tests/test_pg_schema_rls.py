@@ -1079,17 +1079,22 @@ def test_exhaustive_rev6_column_allowlists() -> None:
 
 
 def test_exhaustive_5role_11table_privilege_matrix() -> None:
-    """Explicit 220-cell (5 roles x 11 tables x 4 ops) matrix from Rev 6 §2."""
+    """Explicit 220-cell TABLE-LEVEL privilege matrix (has_table_privilege) from Rev 6 §2.
+
+    Column-scoped grants are deliberately EXCLUDED from this table-level dict (so
+    `has_table_privilege` MUST return False for them) and verified individually in
+    `test_exhaustive_rev6_column_allowlists`.
+    """
     s, i, u, d = "SELECT", "INSERT", "UPDATE", "DELETE"
     empty: frozenset[str] = frozenset()
-    expected: dict[str, dict[str, frozenset[str]]] = {
+    expected_table_level: dict[str, dict[str, frozenset[str]]] = {
         "public": {t: empty for t in ALL_TABLES},
         "erp_provisioner": {t: empty for t in ALL_TABLES},
         "erp_app": {
             "tenants": frozenset({s}),
-            "organizations": frozenset({s, i, u}),  # column-scoped I/U verified separately
-            "users": frozenset({s}),  # column-scoped S verified separately
-            "tenant_memberships": frozenset({s}),  # column-scoped S verified separately
+            "organizations": frozenset({s}),  # I/U are column-scoped (table-level MUST be False)
+            "users": empty,  # S is column-scoped (table-level MUST be False)
+            "tenant_memberships": empty,  # S is column-scoped (table-level MUST be False)
             "permissions": frozenset({s}),
             "roles": frozenset({s}),
             "role_permissions": frozenset({s}),
@@ -1099,16 +1104,16 @@ def test_exhaustive_5role_11table_privilege_matrix() -> None:
             "auth_audit_logs": frozenset({s}),
         },
         "erp_auth_definer": {
-            "tenants": frozenset({s}),
-            "organizations": frozenset({s}),
-            "users": frozenset({s, i, u}),
-            "tenant_memberships": frozenset({s, i, u}),
+            "tenants": empty,  # S is column-scoped (table-level MUST be False)
+            "organizations": empty,  # S is column-scoped (table-level MUST be False)
+            "users": frozenset({s, i}),  # U is column-scoped
+            "tenant_memberships": frozenset({s, i}),  # U is column-scoped
             "permissions": frozenset({s}),
             "roles": frozenset({s, i, u, d}),
             "role_permissions": frozenset({s, i, d}),
             "membership_roles": frozenset({s, i, d}),
-            "user_sessions": frozenset({s, i, u}),
-            "refresh_tokens": frozenset({s, i, u}),
+            "user_sessions": frozenset({s, i}),  # U is column-scoped
+            "refresh_tokens": frozenset({s, i}),  # U is column-scoped
             "auth_audit_logs": frozenset({i}),
         },
         "erp_provision_definer": {
@@ -1127,23 +1132,17 @@ def test_exhaustive_5role_11table_privilege_matrix() -> None:
     }
 
     with _conn("postgres", "ERP_PG_SUPERPASS") as conn, conn.cursor() as cur:
-        for role, table_map in expected.items():
+        for role, table_map in expected_table_level.items():
             for tbl, allowed_ops in table_map.items():
                 for op in (s, i, u, d):
-                    # DELETE is table-only in PostgreSQL; S/I/U include column-scoped grants.
-                    fn = (
-                        "has_table_privilege"
-                        if op == "DELETE"
-                        else "has_any_column_privilege"
-                    )
                     cur.execute(
-                        f"SELECT {fn}(%s, %s, %s);",
+                        "SELECT has_table_privilege(%s, %s, %s);",
                         (role, f"public.{tbl}", op),
                     )
                     actual_has = cur.fetchone() == (True,)
                     expected_has = op in allowed_ops
                     assert actual_has is expected_has, (
-                        f"Privilege mismatch: role={role} table={tbl} op={op} "
+                        f"Table-level privilege mismatch: role={role} table={tbl} op={op} "
                         f"actual={actual_has} expected={expected_has}"
                     )
 
