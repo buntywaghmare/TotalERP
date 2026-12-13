@@ -192,6 +192,16 @@ def _load_and_validate_manifest(manifest_path: Path, expected_root: Path) -> dic
     return raw
 
 
+def _assert_manifest_matches_live_dir(manifest_data_dir: str, live_data_dir: str) -> None:
+    manifest_data_path = Path(manifest_data_dir).resolve(strict=False)
+    live_data_path = Path(live_data_dir).resolve(strict=False)
+    if manifest_data_path != live_data_path:
+        raise RuntimeError(
+            "Live data_directory does not equal manifest data_directory: "
+            f"{live_data_path} != {manifest_data_path}"
+        )
+
+
 def _assert_disposable_cluster(conn: psycopg.Connection[tuple[object, ...]]) -> None:
     host, _, _, _ = _conn_params()
     root = _anchored_disposable_root()
@@ -219,13 +229,7 @@ def _assert_disposable_cluster(conn: psycopg.Connection[tuple[object, ...]]) -> 
     manifest_marker = str(manifest["marker"])
     if env_marker and env_marker.strip() != manifest_marker.strip():
         raise RuntimeError("Env marker disagrees with protected cluster identity manifest.")
-    manifest_data_path = Path(str(manifest["data_directory"])).resolve(strict=False)
-    live_data_path = Path(str(data_dir)).resolve(strict=False)
-    if manifest_data_path != live_data_path:
-        raise RuntimeError(
-            "Live data_directory does not equal manifest data_directory: "
-            f"{live_data_path} != {manifest_data_path}"
-        )
+    _assert_manifest_matches_live_dir(str(manifest["data_directory"]), str(data_dir))
     _validate_disposable_cluster_identity(
         disposable_flag=os.environ.get("ERP_PG_DISPOSABLE_TEST_CLUSTER", ""),
         conn_host=host,
@@ -411,6 +415,19 @@ def test_manifest_validation_rejects_missing_and_mismatched(tmp_path: Path) -> N
     mpath.write_text(json.dumps(bad_dir), encoding="utf-8")
     with pytest.raises(RuntimeError, match="outside anchored root"):
         _load_and_validate_manifest(mpath, root)
+
+
+def test_manifest_rejects_different_directory_inside_same_approved_root(tmp_path: Path) -> None:
+    root = (tmp_path / "GlobalERP-Dev" / "disposable-pg-root").resolve(strict=False)
+    dir_a = str(root / "cluster-A")
+    dir_b = str(root / "cluster-B")
+
+    # Identical canonical paths pass.
+    _assert_manifest_matches_live_dir(dir_a, dir_a)
+
+    # Two distinct directories inside the same approved root MUST fail closed.
+    with pytest.raises(RuntimeError, match="does not equal manifest data_directory"):
+        _assert_manifest_matches_live_dir(dir_a, dir_b)
 
 
 def test_run_bootstrap_refuses_without_flag_and_executes_zero_sql(
