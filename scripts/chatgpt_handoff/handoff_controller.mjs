@@ -365,34 +365,28 @@ async function main() {
           function: `() => {
             const streaming = !!document.querySelector('button[aria-label*="Stop"], button[data-testid="stop-button"]');
             const fullText = document.body.innerText;
-            const articles = Array.from(document.querySelectorAll('article'));
-            const lastArticle = articles.length ? articles[articles.length - 1].innerText : '';
+            const idx = fullText.lastIndexOf(${JSON.stringify(REVIEW_PROMPT.slice(0, 60))});
+            const after = idx >= 0 ? fullText.slice(idx + ${REVIEW_PROMPT.length}) : '';
             return {
-              bodyLen: fullText.length,
               streaming,
-              articleCount: articles.length,
-              lastArticle,
-              tail: fullText.slice(${Math.max(0, 0)}),
+              afterLen: after.length,
+              after,
             };
           }`,
         });
         const pm = getTextContent(pollRes).match(/\{[\s\S]*\}/);
         if (!pm) continue;
         const p = JSON.parse(pm[0]);
-        const grew = p.bodyLen > beforeState.bodyLen + 100 || p.articleCount > beforeState.articleCount;
-        if (grew && !p.streaming) {
-          if (p.bodyLen === prevLen) {
+        if (p.afterLen > 120 && !p.streaming) {
+          if (p.afterLen === prevLen) {
             stableTicks++;
             if (stableTicks >= 2) {
-              const promptIdx = p.tail.lastIndexOf(REVIEW_PROMPT.slice(0, 60));
-              finalResponse = p.lastArticle.length > 40
-                ? p.lastArticle
-                : (promptIdx >= 0 ? p.tail.slice(promptIdx + REVIEW_PROMPT.length) : p.tail.slice(-6000));
+              finalResponse = p.after;
               break;
             }
           } else {
             stableTicks = 0;
-            prevLen = p.bodyLen;
+            prevLen = p.afterLen;
           }
         }
       }

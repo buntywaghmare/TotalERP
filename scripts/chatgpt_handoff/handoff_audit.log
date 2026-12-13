@@ -31,3 +31,20 @@
 {"ts":"2026-12-13T07:38:24.448Z","step":"fill_prompt","status":"OK"}
 {"ts":"2026-12-13T07:38:27.752Z","step":"send_message","status":"OK"}
 {"ts":"2026-12-13T07:40:12.228Z","step":"save_review","status":"OK","detail":"C:\\Users\\waghm\\.gemini\\antigravity\\scratch\\global-erp-saas\\docs\\handoffs\\iteration-001c\\chatgpt-review.md (8123 chars)"}
+{"ts":"2026-12-13T07:41:34.711Z","step":"mcp_init","status":"OK"}
+{"ts":"2026-12-13T07:41:35.862Z","step":"verify_tab","status":"OK","detail":"pageId=1"}
+{"ts":"2026-12-13T07:41:35.867Z","step":"zip_validate","status":"OK","detail":"80605 bytes sha256=cbd9007581e0"}
+{"ts":"2026-12-13T07:41:37.448Z","step":"verify_url_dom","status":"OK","detail":"articleCount=4 bodyLen=18768"}
+{"ts":"2026-12-13T07:41:38.056Z","step":"upload_file_cdp","status":"OK","detail":"nodeId=170 inputs=4"}
+{"ts":"2026-12-13T07:41:39.795Z","step":"verify_attachment","status":"OK","detail":"iteration-001c-r.zip"}
+{"ts":"2026-12-13T07:41:42.740Z","step":"fill_prompt","status":"OK"}
+{"ts":"2026-12-13T07:41:48.256Z","step":"send_message","status":"OK"}
+{"ts":"2026-12-13T07:56:02.083Z","step":"mcp_init","status":"OK"}
+{"ts":"2026-12-13T07:56:03.022Z","step":"verify_tab","status":"OK","detail":"pageId=1"}
+{"ts":"2026-12-13T07:56:03.028Z","step":"zip_validate","status":"OK","detail":"106019 bytes sha256=c23c3ce46bf9"}
+{"ts":"2026-12-13T07:56:04.147Z","step":"verify_url_dom","status":"OK","detail":"articleCount=4 bodyLen=18422"}
+{"ts":"2026-12-13T07:56:04.741Z","step":"upload_file_cdp","status":"OK","detail":"nodeId=170 inputs=4"}
+{"ts":"2026-12-13T07:56:06.477Z","step":"verify_attachment","status":"OK","detail":"iteration-001c-r1.zip"}
+{"ts":"2026-12-13T07:56:09.328Z","step":"fill_prompt","status":"OK"}
+{"ts":"2026-12-13T07:56:16.277Z","step":"send_message","status":"OK"}
+{"ts":"2026-12-13T07:57:43.047Z","step":"save_review","status":"OK","detail":"C:\\Users\\waghm\\.gemini\\antigravity\\scratch\\global-erp-saas\\docs\\handoffs\\iteration-001c-r1\\chatgpt-review.md (10296 chars)"}
