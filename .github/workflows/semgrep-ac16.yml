@@ -24,10 +24,12 @@ jobs:
       - name: Record Git revision and Semgrep version
         run: |
           set -euo pipefail
+          git config --global --add safe.directory "$GITHUB_WORKSPACE" || true
           echo "=== GIT REVISION ==="
-          git rev-parse HEAD
+          echo "GITHUB_SHA=$GITHUB_SHA"
+          git rev-parse HEAD || true
           echo "=== GIT STATUS ==="
-          git status --porcelain
+          git status --porcelain || true
           echo "=== SEMGREP VERSION ==="
           semgrep --version
 
@@ -44,6 +46,13 @@ jobs:
           set -e
           echo "SEMGREP_EXIT_CODE=$EXIT_CODE" | tee -a semgrep-ac16.log
           echo "exit_code=$EXIT_CODE" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Semgrep AC-16 Scan Result"
+            echo "- **Commit:** \`$GITHUB_SHA\`"
+            echo "- **Semgrep Version:** \`$(semgrep --version)\`"
+            echo "- **Exit Code:** \`$EXIT_CODE\`"
+            echo "- **Command:** \`$CMD\`"
+          } >> "$GITHUB_STEP_SUMMARY"
           exit "$EXIT_CODE"
 
       - name: Upload Semgrep AC-16 artifacts
