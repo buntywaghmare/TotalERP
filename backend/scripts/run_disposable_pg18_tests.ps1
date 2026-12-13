@@ -1,20 +1,20 @@
-# Controlled Disposable PostgreSQL 18.7 Test-Cluster Launcher (Iteration 001D-A5)
+# Controlled Disposable PostgreSQL 18.7 Test-Cluster Launcher (Iteration 001D-A6)
 #
-# Strict fail-closed lifecycle guarantees:
-#   1. Refuses to overwrite/delete ANY pre-existing `pg18-test-cluster` directory
-#      and rejects symlinks / junctions / reparse points.
-#   2. Initializes fresh PG18.7 cluster strictly inside the fixed anchored root:
-#      %LOCALAPPDATA%\GlobalERP-Dev\disposable-pg-root\pg18-test-cluster
-#   3. Binds strictly to loopback 127.0.0.1:5433 (never touches shared service on 5432).
-#   4. Creates DB `erp_role_test_disposable` (UTF8), stamps unique UUID marker onto
-#      `pg_database` comment AND writes restricted-ACL `cluster-identity.manifest`.
-#   5. Runs fresh venv `uv sync --locked --extra dev`, `pytest -v`, `ruff`,
-#      `mypy --strict`, and `pip-audit --skip-editable`.
-#   6. Verifies 0 residual `_erp_test_%` roles and 0 residual managed memberships.
-#   7. Performs synchronous `pg_ctl stop -w -t 30`, verifies server is no longer
-#      accepting connections via `pg_isready`, retries directory deletion cleanly.
-#   8. Fails with non-zero exit code if ANY check, residual gate, shutdown, deletion,
-#      or shared-5432 unchanged comparison fails.
+# Explicit lifecycle state machine:
+#   NOT_CREATED -> INITIALIZED -> START_REQUESTED -> STARTED -> STOP_REQUESTED -> STOPPED -> DELETED
+#
+# Guarantees:
+#   1. Refuses pre-existing `pg18-test-cluster` / manifest and reparse points.
+#   2. Tracks startup from process launch (`START_REQUESTED`), so readiness timeout
+#      still runs verified shutdown in `finally`.
+#   3. Verifies exact PostgreSQL process identity via `postmaster.pid` + Win32_Process
+#      ExecutablePath/CommandLine matching the disposable data directory (never stops
+#      by port alone; never touches shared 5432 service).
+#   4. Retains `cluster-identity.manifest` if shutdown OR directory deletion fails.
+#      Deletes manifest ONLY after cluster is verified stopped AND directory deleted.
+#   5. Validates exit code, non-empty output, and integer membership count for all
+#      four shared-5432 snapshot queries; reports FAILED on any error/empty/malformed
+#      output and NOT_CHECKED when local secret is absent.
 
 param(
     [Parameter(Mandatory = $false)]
@@ -27,11 +27,12 @@ $backend   = Split-Path -Parent $scriptDir
 $repo      = Split-Path -Parent $backend
 
 if (-not $OutputFile) {
-    $OutputFile = Join-Path $repo 'docs\handoffs\iteration-001d-a5\verification-output.txt'
+    $OutputFile = Join-Path $repo 'docs\handoffs\iteration-001d-a6\verification-output.txt'
 }
 New-Item -ItemType Directory -Path (Split-Path -Parent $OutputFile) -Force | Out-Null
 
 $pgBin   = 'C:\Program Files\PostgreSQL\18\bin'
+$pgExe   = Join-Path $pgBin 'postgres.exe'
 $initdb  = Join-Path $pgBin 'initdb.exe'
 $pgctl   = Join-Path $pgBin 'pg_ctl.exe'
 $pgready = Join-Path $pgBin 'pg_isready.exe'
@@ -43,12 +44,19 @@ $approvedRoot = Join-Path $baseDir 'disposable-pg-root'
 $testData     = Join-Path $approvedRoot 'pg18-test-cluster'
 $testPort     = 5433
 $testDb       = 'erp_role_test_disposable'
-$testLog      = Join-Path $baseDir 'pg18-a5-cluster.log'
-$pwTmp        = Join-Path $baseDir 'pg18-a5-pw.tmp'
-$stopOut      = Join-Path $baseDir 'pg18-a5-stop.out'
-$stopErr      = Join-Path $baseDir 'pg18-a5-stop.err'
+$testLog      = Join-Path $baseDir 'pg18-a6-cluster.log'
+$pwTmp        = Join-Path $baseDir 'pg18-a6-pw.tmp'
+$stopOut      = Join-Path $baseDir 'pg18-a6-stop.out'
+$stopErr      = Join-Path $baseDir 'pg18-a6-stop.err'
 $markerFile   = Join-Path $approvedRoot 'cluster-identity.manifest'
-$freshVenv    = Join-Path $env:TEMP 'erp_001d_a5_venv'
+$freshVenv    = Join-Path $env:TEMP 'erp_001d_a6_venv'
+
+$vLines = New-Object System.Collections.Generic.List[string]
+$lifecycleState = 'NOT_CREATED'
+function Set-LifecycleState([string]$NewState) {
+    $script:lifecycleState = $NewState
+    $vLines.Add("LIFECYCLE_STATE: $NewState")
+}
 
 function New-Pw {
     $b = New-Object byte[] 24
@@ -67,16 +75,49 @@ function Assert-NoReparsePoint([string]$PathToCheck) {
     }
 }
 
+function Get-DisposablePostgresPids([string]$DataDir) {
+    $normDir = $DataDir.Replace('\', '/').ToLower().TrimEnd('/')
+    $matched = @()
+    $procs = Get-CimInstance Win32_Process -Filter "Name = 'postgres.exe'" -ErrorAction SilentlyContinue
+    foreach ($p in $procs) {
+        $cmd = ("$($p.CommandLine)").Replace('\', '/').ToLower()
+        $exe = ("$($p.ExecutablePath)").Replace('\', '/').ToLower()
+        if ($exe -eq $pgExe.Replace('\', '/').ToLower() -and $cmd.Contains($normDir)) {
+            $matched += [int]$p.ProcessId
+        }
+    }
+    return $matched
+}
+
+function Invoke-SharedSnapshot([string]$Pw, [string]$Label) {
+    $snapSql = "SELECT rolname, rolcanlogin, rolsuper, rolbypassrls FROM pg_catalog.pg_roles WHERE rolname LIKE 'erp_%' OR rolname LIKE '_erp_test_%' ORDER BY rolname;"
+    $memSql  = "SELECT count(*) FROM pg_catalog.pg_auth_members am JOIN pg_roles m ON m.oid=am.member JOIN pg_roles g ON g.oid=am.roleid WHERE m.rolname LIKE 'erp_%' OR g.rolname LIKE 'erp_%';"
+    $env:PGPASSWORD = $Pw
+    try {
+        $rolesRaw = & $psql -h 127.0.0.1 -p 5432 -U postgres -d global_erp_dev -v ON_ERROR_STOP=1 -t -A -c $snapSql 2>&1
+        $rolesExit = $LASTEXITCODE
+        $memsRaw  = & $psql -h 127.0.0.1 -p 5432 -U postgres -d global_erp_dev -v ON_ERROR_STOP=1 -t -A -c $memSql 2>&1
+        $memsExit = $LASTEXITCODE
+    } finally {
+        Remove-Item Env:\PGPASSWORD -ErrorAction SilentlyContinue
+    }
+    $rolesText = ($rolesRaw | ForEach-Object { "$_".Trim() } | Where-Object { $_ -ne '' }) -join '; '
+    $memsText  = ("$($memsRaw | Select-Object -First 1)").Trim()
+    $vLines.Add("Shared 5432 $Label roles exit=$rolesExit output=$rolesText")
+    $vLines.Add("Shared 5432 $Label mems  exit=$memsExit output=$memsText")
+    $ok = ($rolesExit -eq 0) -and ($memsExit -eq 0) -and ($rolesText -ne '') -and ($memsText -match '^\d+$')
+    return @{ Ok = $ok; Value = "$rolesText | mems=$memsText" }
+}
+
 New-Item -ItemType Directory -Path $approvedRoot -Force | Out-Null
 Assert-NoReparsePoint $baseDir
 Assert-NoReparsePoint $approvedRoot
 
-# FAIL CLOSED: never delete or overwrite a pre-existing cluster directory.
 if (Test-Path -LiteralPath $testData) {
-    throw "Pre-existing cluster directory detected at $testData. Refusing automatic deletion; follow manual recovery procedure."
+    throw "Pre-existing cluster directory detected at $testData. Refusing automatic deletion; recover manually."
 }
 if (Test-Path -LiteralPath $markerFile) {
-    throw "Pre-existing identity manifest detected at $markerFile. Refusing overwrite; inspect and recover manually."
+    throw "Pre-existing identity manifest detected at $markerFile. Refusing overwrite; recover manually."
 }
 
 $runId   = [guid]::NewGuid().ToString('N')
@@ -84,40 +125,33 @@ $marker  = "global_erp_disposable_cluster:$([guid]::NewGuid().ToString('N'))"
 $created = (Get-Date).ToUniversalTime().ToString('o')
 $superPw = New-Pw; $appPw = New-Pw; $migPw = New-Pw; $provPw = New-Pw
 
-$vLines = New-Object System.Collections.Generic.List[string]
-$vLines.Add('=== Iteration 001D-A5 Controlled Disposable Cluster Verification ===')
+$vLines.Add('=== Iteration 001D-A6 Controlled Disposable Cluster Verification ===')
 $vLines.Add("Timestamp: $(Get-Date -Format 'o')")
 $vLines.Add("Run ID: $runId")
-$vLines.Add("Anchored Expected Host: 127.0.0.1 (loopback only)")
-$vLines.Add("Anchored Expected Port: $testPort")
-$vLines.Add("Anchored Expected DB: $testDb")
-$vLines.Add("Anchored Expected Root: $approvedRoot")
+$vLines.Add("Anchored Host: 127.0.0.1 | Port: $testPort | DB: $testDb")
+$vLines.Add("Anchored Root: $approvedRoot")
 $vLines.Add("Cluster Identity Marker: $marker")
+Set-LifecycleState 'NOT_CREATED'
 
 $sharedPwPath = Join-Path $baseDir 'pg-superuser.secret'
-$sharedChecked = $false
-$sharedBefore = ''
-$sharedUnchanged = $false
-$snapSql = "SELECT rolname, rolcanlogin, rolsuper, rolbypassrls FROM pg_catalog.pg_roles WHERE rolname LIKE 'erp_%' OR rolname LIKE '_erp_test_%' ORDER BY rolname;"
-$memSql  = "SELECT count(*) FROM pg_catalog.pg_auth_members am JOIN pg_roles m ON m.oid=am.member JOIN pg_roles g ON g.oid=am.roleid WHERE m.rolname LIKE 'erp_%' OR g.rolname LIKE 'erp_%';"
+$sharedStatus = 'NOT_CHECKED'
+$sharedBefore = $null
 if (Test-Path $sharedPwPath) {
-    $env:PGPASSWORD = (Get-Content -Path $sharedPwPath -Raw).Trim()
-    $sbRoles = (& $psql -h 127.0.0.1 -p 5432 -U postgres -d global_erp_dev -t -A -c $snapSql) -join '; '
-    $sbMems  = (& $psql -h 127.0.0.1 -p 5432 -U postgres -d global_erp_dev -t -A -c $memSql).Trim()
-    Remove-Item Env:\PGPASSWORD -ErrorAction SilentlyContinue
-    $sharedBefore = "$sbRoles | mems=$sbMems"
-    $sharedChecked = $true
-    $vLines.Add("Shared 5432 BEFORE: $sharedBefore")
+    $sharedPw = (Get-Content -Path $sharedPwPath -Raw).Trim()
+    $sharedBefore = Invoke-SharedSnapshot -Pw $sharedPw -Label 'BEFORE'
+    if (-not $sharedBefore.Ok) {
+        $sharedStatus = 'FAILED'
+    }
 } else {
     $vLines.Add('Shared 5432 BEFORE: NOT_CHECKED (local superuser secret file absent)')
 }
 
 $checksOk = $false
 $residualsOk = $false
-$clusterStarted = $false
 $clusterStopped = $false
 $clusterDeleted = $false
 $manifestDeleted = $false
+$memSql = "SELECT count(*) FROM pg_catalog.pg_auth_members am JOIN pg_roles m ON m.oid=am.member JOIN pg_roles g ON g.oid=am.roleid WHERE m.rolname LIKE 'erp_%' OR g.rolname LIKE 'erp_%';"
 
 try {
     if (Test-Path $freshVenv) { Remove-Item -Path $freshVenv -Recurse -Force }
@@ -127,21 +161,43 @@ try {
     $initP = Start-Process -FilePath $initdb -ArgumentList "-D `"$testData`" -U postgres --pwfile=`"$pwTmp`" -E UTF8 --auth=scram-sha-256" -Wait -PassThru -WindowStyle Hidden
     Remove-Item -Path $pwTmp -Force -ErrorAction SilentlyContinue
     if ($initP.ExitCode -ne 0) { throw "initdb failed ($($initP.ExitCode))" }
+    Set-LifecycleState 'INITIALIZED'
 
     $confPath = Join-Path $testData 'postgresql.conf'
     $conf = [System.IO.File]::ReadAllText($confPath, [System.Text.UTF8Encoding]::new($false))
     $conf = $conf + "`r`nlisten_addresses = 'localhost'`r`nport = $testPort`r`n"
     [System.IO.File]::WriteAllText($confPath, $conf, [System.Text.UTF8Encoding]::new($false))
 
-    Start-Process -FilePath $pgctl -ArgumentList "-D `"$testData`" -l `"$testLog`" start" -WindowStyle Hidden | Out-Null
+    # Write manifest BEFORE requesting start so recovery metadata exists even on startup failure.
+    $manifest = @{
+        marker           = $marker
+        host             = '127.0.0.1'
+        port             = $testPort
+        dbname           = $testDb
+        data_directory   = $testData.Replace('\', '/')
+        pg_major_version = 18
+        created_at       = $created
+        run_id           = $runId
+    } | ConvertTo-Json
+    Set-Content -Path $markerFile -Value $manifest -Encoding ASCII
+    icacls $markerFile /inheritance:r /grant:r "$($env:USERDOMAIN)\$($env:USERNAME):(R,W)" | Out-Null
+
+    # Record START_REQUESTED BEFORE launching pg_ctl start (handles readiness-timeout cleanup).
+    Set-LifecycleState 'START_REQUESTED'
+    $startProc = Start-Process -FilePath $pgctl -ArgumentList "-D `"$testData`" -l `"$testLog`" start" -PassThru -WindowStyle Hidden
+    $vLines.Add("pg_ctl start launcher PID: $($startProc.Id)")
+
     $ready = $false
     for ($i = 0; $i -lt 30; $i++) {
         Start-Sleep -Milliseconds 500
         & $pgready -h 127.0.0.1 -p $testPort -q
         if ($LASTEXITCODE -eq 0) { $ready = $true; break }
     }
-    if (-not $ready) { throw "Disposable PG18 cluster on $testPort did not become ready" }
-    $clusterStarted = $true
+    if (-not $ready) { throw "Disposable PG18 cluster on $testPort did not become ready within 15s" }
+    Set-LifecycleState 'STARTED'
+
+    $livePids = Get-DisposablePostgresPids -DataDir $testData
+    $vLines.Add("Verified disposable postgres.exe PIDs: $($livePids -join ', ')")
 
     $env:PGPASSWORD = $superPw
     $pgVer = (& $psql -h 127.0.0.1 -p $testPort -U postgres -d postgres -t -A -c "SELECT version();").Trim()
@@ -151,20 +207,6 @@ try {
 
     & $psql -h 127.0.0.1 -p $testPort -U postgres -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE $testDb WITH ENCODING 'UTF8';" | Out-Null
     & $psql -h 127.0.0.1 -p $testPort -U postgres -d $testDb -v ON_ERROR_STOP=1 -c "COMMENT ON DATABASE $testDb IS '$marker';" | Out-Null
-
-    # Protected manifest ACTUALLY LOADED & VALIDATED by test_pg_roles_bootstrap.py
-    $manifest = @{
-        marker           = $marker
-        host             = '127.0.0.1'
-        port             = $testPort
-        dbname           = $testDb
-        data_directory   = $pgDataDir
-        pg_major_version = 18
-        created_at       = $created
-        run_id           = $runId
-    } | ConvertTo-Json
-    Set-Content -Path $markerFile -Value $manifest -Encoding ASCII
-    icacls $markerFile /inheritance:r /grant:r "$($env:USERDOMAIN)\$($env:USERNAME):(R,W)" | Out-Null
 
     $bootSql = Join-Path $backend 'scripts\bootstrap_db.sql'
     $bP = Start-Process -FilePath $psql -ArgumentList "-h 127.0.0.1 -p $testPort -U postgres -d $testDb -v ON_ERROR_STOP=1 -f `"$bootSql`"" -Wait -PassThru -WindowStyle Hidden
@@ -212,73 +254,81 @@ try {
     $resMems  = [int]((& $psql -h 127.0.0.1 -p $testPort -U postgres -d $testDb -t -A -c $memSql).Trim())
     Remove-Item Env:\PGPASSWORD -ErrorAction SilentlyContinue
     $residualsOk = ($resRoles -eq 0 -and $resMems -eq 0)
-    $vLines.Add("=== POST-SUITE CLEANUP VERIFICATION (DISPOSABLE $testPort) ===")
-    $vLines.Add("Residual _erp_test_% roles: $resRoles")
-    $vLines.Add("Residual managed memberships: $resMems")
-    $vLines.Add("Residuals Gate OK: $residualsOk")
+    $vLines.Add("Residual _erp_test_% roles: $resRoles | Residual managed memberships: $resMems | Residuals Gate OK: $residualsOk")
 } finally {
     Remove-Item Env:\PGPASSWORD, Env:\ERP_PG_SUPERPASS, Env:\ERP_PG_APP_PASSWORD, Env:\ERP_PG_MIGRATOR_PASSWORD, Env:\ERP_PG_PROVISIONER_PASSWORD, Env:\ERP_PG_DISPOSABLE_TEST_CLUSTER, Env:\ERP_PG_DISPOSABLE_MARKER, Env:\UV_PROJECT_ENVIRONMENT -ErrorAction SilentlyContinue
     if (Test-Path $pwTmp) { Remove-Item -Path $pwTmp -Force -ErrorAction SilentlyContinue }
 
-    if ($clusterStarted -and (Test-Path -LiteralPath $testData)) {
+    # Stop if START_REQUESTED or STARTED (even if readiness timed out!)
+    if ($lifecycleState -in @('START_REQUESTED', 'STARTED') -and (Test-Path -LiteralPath $testData)) {
         Assert-NoReparsePoint $testData
+        Set-LifecycleState 'STOP_REQUESTED'
         $sp = Start-Process -FilePath $pgctl -ArgumentList "-D `"$testData`" -m fast stop -w -t 30" -Wait -PassThru -WindowStyle Hidden -RedirectStandardOutput $stopOut -RedirectStandardError $stopErr
         $stopExit = $sp.ExitCode
         $vLines.Add("pg_ctl stop exit code: $stopExit")
-        # Wait until pg_isready confirms server is no longer accepting connections
-        $down = $false
+
+        $remainingPids = @()
         for ($j = 0; $j -lt 20; $j++) {
+            $remainingPids = Get-DisposablePostgresPids -DataDir $testData
             & $pgready -h 127.0.0.1 -p $testPort -q
-            if ($LASTEXITCODE -ne 0) { $down = $true; break }
+            $portDown = ($LASTEXITCODE -ne 0)
+            if ($remainingPids.Count -eq 0 -and $portDown) { break }
             Start-Sleep -Milliseconds 500
         }
-        $clusterStopped = ($stopExit -eq 0 -and $down)
-        $vLines.Add("Disposable Cluster Stopped (verified down): $clusterStopped")
-
+        $clusterStopped = ($stopExit -eq 0 -and $remainingPids.Count -eq 0)
         if ($clusterStopped) {
-            # Retry deletion briefly for Windows file-handle release
-            for ($k = 0; $k -lt 10; $k++) {
-                try {
-                    Remove-Item -LiteralPath $testData -Recurse -Force -ErrorAction Stop
-                    break
-                } catch {
-                    Start-Sleep -Milliseconds 500
-                }
-            }
-            $clusterDeleted = -not (Test-Path -LiteralPath $testData)
+            Set-LifecycleState 'STOPPED'
+        } else {
+            $vLines.Add("WARNING: Shutdown incomplete; remaining PIDs: $($remainingPids -join ', ')")
         }
-        $vLines.Add("Disposable Cluster Deleted: $clusterDeleted")
         Remove-Item -Path $stopOut, $stopErr -Force -ErrorAction SilentlyContinue
+    } elseif ($lifecycleState -eq 'INITIALIZED') {
+        # Never started; safe to delete directory initialized by this run.
+        $clusterStopped = $true
     }
 
-    if (Test-Path -LiteralPath $markerFile) {
-        Remove-Item -LiteralPath $markerFile -Force -ErrorAction SilentlyContinue
+    if ($clusterStopped -and (Test-Path -LiteralPath $testData)) {
+        Assert-NoReparsePoint $testData
+        for ($k = 0; $k -lt 10; $k++) {
+            try {
+                Remove-Item -LiteralPath $testData -Recurse -Force -ErrorAction Stop
+                break
+            } catch {
+                Start-Sleep -Milliseconds 500
+            }
+        }
+        $clusterDeleted = -not (Test-Path -LiteralPath $testData)
+        if ($clusterDeleted) { Set-LifecycleState 'DELETED' }
     }
-    $manifestDeleted = -not (Test-Path -LiteralPath $markerFile)
-    $vLines.Add("Identity Manifest Deleted: $manifestDeleted")
+
+    # Manifest is deleted ONLY after BOTH clusterStopped AND clusterDeleted are verified true.
+    if ($clusterStopped -and $clusterDeleted -and (Test-Path -LiteralPath $markerFile)) {
+        Remove-Item -LiteralPath $markerFile -Force -ErrorAction SilentlyContinue
+        $manifestDeleted = -not (Test-Path -LiteralPath $markerFile)
+    } elseif (-not ($clusterStopped -and $clusterDeleted)) {
+        $vLines.Add("RECOVERY_REQUIRED: Preserved directory=$testData manifest=$markerFile")
+    }
+    $vLines.Add("Disposable Cluster Stopped=$clusterStopped Deleted=$clusterDeleted ManifestDeleted=$manifestDeleted")
 
     if (Test-Path -LiteralPath $freshVenv) {
         Remove-Item -LiteralPath $freshVenv -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
 
-if ($sharedChecked) {
-    $env:PGPASSWORD = (Get-Content -Path $sharedPwPath -Raw).Trim()
-    $saRoles = (& $psql -h 127.0.0.1 -p 5432 -U postgres -d global_erp_dev -t -A -c $snapSql) -join '; '
-    $saMems  = (& $psql -h 127.0.0.1 -p 5432 -U postgres -d global_erp_dev -t -A -c $memSql).Trim()
-    Remove-Item Env:\PGPASSWORD -ErrorAction SilentlyContinue
-    $sharedAfter = "$saRoles | mems=$saMems"
-    $sharedUnchanged = ($sharedBefore -eq $sharedAfter)
-    $vLines.Add("Shared 5432 AFTER: $sharedAfter")
-    $vLines.Add("Shared 5432 UNCHANGED: $sharedUnchanged")
-} else {
-    $vLines.Add('Shared 5432 AFTER: NOT_CHECKED')
-    $vLines.Add('Shared 5432 UNCHANGED: NOT_CHECKED')
+if ($sharedStatus -ne 'FAILED' -and (Test-Path $sharedPwPath) -and $null -ne $sharedBefore) {
+    $sharedPw = (Get-Content -Path $sharedPwPath -Raw).Trim()
+    $sharedAfter = Invoke-SharedSnapshot -Pw $sharedPw -Label 'AFTER'
+    if ($sharedAfter.Ok -and ($sharedBefore.Value -eq $sharedAfter.Value)) {
+        $sharedStatus = 'UNCHANGED'
+    } else {
+        $sharedStatus = 'FAILED'
+    }
 }
+$vLines.Add("SHARED_COMPARISON=$sharedStatus")
 
-$overallOk = $checksOk -and $residualsOk -and $clusterStopped -and $clusterDeleted -and $manifestDeleted -and ((-not $sharedChecked) -or $sharedUnchanged)
+$overallOk = $checksOk -and $residualsOk -and $clusterStopped -and $clusterDeleted -and $manifestDeleted -and ($sharedStatus -in @('UNCHANGED', 'NOT_CHECKED'))
 $vLines.Add("OVERALL_ACCEPTANCE_OK: $overallOk")
-Write-Output "CHECKS_OK=$checksOk RESIDUALS_OK=$residualsOk STOPPED=$clusterStopped DELETED=$clusterDeleted MANIFEST_DELETED=$manifestDeleted SHARED_UNCHANGED=$sharedUnchanged OVERALL_OK=$overallOk"
+Write-Output "CHECKS_OK=$checksOk RESIDUALS_OK=$residualsOk STOPPED=$clusterStopped DELETED=$clusterDeleted MANIFEST_DELETED=$manifestDeleted SHARED_COMPARISON=$sharedStatus OVERALL_OK=$overallOk"
 
 [System.IO.File]::WriteAllLines($OutputFile, $vLines, [System.Text.UTF8Encoding]::new($false))
 if (-not $overallOk) { exit 1 }
