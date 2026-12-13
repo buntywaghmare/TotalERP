@@ -1,0 +1,57 @@
+name: Semgrep AC-16 Security Scan
+
+on:
+  push:
+    branches:
+      - main
+      - feat/iter-001d-b2-r3-semgrep-and-commit-integrity
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  semgrep_ac16:
+    name: semgrep_ac16
+    runs-on: ubuntu-latest
+    container:
+      image: semgrep/semgrep:latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Record Git revision and Semgrep version
+        run: |
+          set -euo pipefail
+          echo "=== GIT REVISION ==="
+          git rev-parse HEAD
+          echo "=== GIT STATUS ==="
+          git status --porcelain
+          echo "=== SEMGREP VERSION ==="
+          semgrep --version
+
+      - name: Run Semgrep AC-16 scan
+        id: semgrep
+        run: |
+          set -o pipefail
+          CMD="semgrep scan --config p/python --config p/security-audit --config p/owasp-top-ten --config p/secrets --severity ERROR --severity WARNING --error --metrics=off --json-output=semgrep-ac16.json backend/app backend/tests backend/alembic backend/scripts"
+          echo "=== COMMAND ==="
+          echo "$CMD"
+          set +e
+          $CMD 2>&1 | tee semgrep-ac16.log
+          EXIT_CODE=${PIPESTATUS[0]}
+          set -e
+          echo "SEMGREP_EXIT_CODE=$EXIT_CODE" | tee -a semgrep-ac16.log
+          echo "exit_code=$EXIT_CODE" >> "$GITHUB_OUTPUT"
+          exit "$EXIT_CODE"
+
+      - name: Upload Semgrep AC-16 artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: semgrep-ac16-evidence
+          path: |
+            semgrep-ac16.json
+            semgrep-ac16.log
+          retention-days: 30
