@@ -22,6 +22,8 @@ from __future__ import annotations
 import ipaddress
 import json
 import os
+import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -277,10 +279,32 @@ def _run_bootstrap(superpass: str) -> subprocess.CompletedProcess[str]:
     with _connect(superuser, superpass) as verify_conn:
         _assert_disposable_cluster(verify_conn)
 
-    psql_exe = os.environ.get("ERP_PSQL_EXE", r"C:\Program Files\PostgreSQL\18\bin\psql.exe")
-    assert BOOTSTRAP_SQL.is_file(), f"Missing {BOOTSTRAP_SQL}"
-    assert Path(psql_exe).is_file(), f"Missing {psql_exe}"
+    raw_psql = os.environ.get("ERP_PSQL_EXE", "").strip()
+    if raw_psql:
+        candidate = Path(raw_psql).resolve(strict=False)
+        if not candidate.is_absolute() or candidate.name.lower() not in {"psql", "psql.exe"}:
+            raise RuntimeError(f"Refusing unapproved psql executable: {raw_psql!r}")
+        if not candidate.is_file():
+            raise RuntimeError(f"Missing psql executable: {candidate}")
+        psql_exe = str(candidate)
+    else:
+        default_psql = Path(r"C:\Program Files\PostgreSQL\18\bin\psql.exe")
+        found_psql = str(default_psql) if default_psql.is_file() else (shutil.which("psql") or "")
+        if not found_psql:
+            raise RuntimeError("Could not locate PostgreSQL psql executable.")
+        psql_exe = str(Path(found_psql).resolve(strict=True))
 
+    if not re.fullmatch(r"[a-z_][a-z0-9_]{0,62}", superuser):
+        raise RuntimeError(f"Refusing invalid PostgreSQL role name: {superuser!r}")
+    if not (1 <= port <= 65535) or port != APPROVED_DISPOSABLE_PORT:
+        raise RuntimeError(f"Refusing unapproved TCP port: {port}")
+    norm_host = host.strip().lower()
+    if norm_host not in APPROVED_LOOPBACK_HOSTS:
+        raise RuntimeError(f"Refusing unapproved host: {host!r}")
+    assert BOOTSTRAP_SQL.is_file(), f"Missing {BOOTSTRAP_SQL}"
+
+    # Pass validated allowlisted/canonical values as an argument list (shell=False).
+    safe_host = next(h for h in APPROVED_LOOPBACK_HOSTS if h == norm_host)
     env = os.environ.copy()
     env["PGPASSWORD"] = superpass
     return subprocess.run(
@@ -289,17 +313,18 @@ def _run_bootstrap(superpass: str) -> subprocess.CompletedProcess[str]:
             "-v",
             "ON_ERROR_STOP=1",
             "-h",
-            host,
+            safe_host,
             "-p",
-            str(port),
+            str(APPROVED_DISPOSABLE_PORT),
             "-U",
             superuser,
             "-d",
-            dbname,
+            APPROVED_DISPOSABLE_DB,
             "-f",
             str(BOOTSTRAP_SQL),
         ],
         env=env,
+        shell=False,
         capture_output=True,
         text=True,
         check=False,
@@ -682,3 +707,30 @@ def test_database_is_postgresql_18_localhost_only() -> None:
 
         cur.execute("SHOW port;")
         assert int(str((cur.fetchone() or ("0",))[0]).strip()) == APPROVED_DISPOSABLE_PORT
+
+
+def test_run_bootstrap_rejects_invalid_subprocess_inputs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ERP_PG_DISPOSABLE_TEST_CLUSTER", "1")
+    monkeypatch.setenv("ERP_PG_DB", APPROVED_DISPOSABLE_DB)
+    monkeypatch.setenv("ERP_PG_PORT", str(APPROVED_DISPOSABLE_PORT))
+    monkeypatch.setenv("ERP_PG_HOST", "127.0.0.1")
+    monkeypatch.setenv("ERP_PG_SUPERUSER", "postgres")
+
+    # Non-loopback host rejected.
+    monkeypatch.setenv("ERP_PG_HOST", "10.0.0.1")
+    with pytest.raises(RuntimeError, match="unapproved host/port"):
+        _run_bootstrap("dummy-not-used")
+
+    # Out-of-range or non-disposable port rejected.
+    monkeypatch.setenv("ERP_PG_HOST", "127.0.0.1")
+    monkeypatch.setenv("ERP_PG_PORT", "5432")
+    with pytest.raises(RuntimeError, match="unapproved host/port"):
+        _run_bootstrap("dummy-not-used")
+
+    # Invalid database rejected.
+    monkeypatch.setenv("ERP_PG_PORT", str(APPROVED_DISPOSABLE_PORT))
+    monkeypatch.setenv("ERP_PG_DB", "global_erp_dev")
+    with pytest.raises(RuntimeError, match="unapproved database"):
+        _run_bootstrap("dummy-not-used")

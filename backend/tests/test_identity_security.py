@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import json
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -121,7 +123,13 @@ def test_rejects_alg_none_and_hs256_confusion() -> None:
         "exp": int((datetime.now(UTC) + timedelta(minutes=5)).timestamp()),
         "jti": str(uuid4()),
     }
-    alg_none = jwt.encode(payload, key="", algorithm="none", headers={"kid": "k1"})
+    def _b64url(obj: dict[str, object]) -> str:
+        raw = json.dumps(obj, separators=(",", ":")).encode("utf-8")
+        return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+    # Forge an unsigned alg=none JWT directly (wire-format header.payload.)
+    # so the negative rejection test never invokes jwt.encode(..., algorithm="none").
+    alg_none = f"{_b64url({'alg': 'none', 'typ': 'JWT', 'kid': 'k1'})}.{_b64url(payload)}."
     with pytest.raises(IdentitySecurityError):
         decode_access_token(
             token=alg_none,
