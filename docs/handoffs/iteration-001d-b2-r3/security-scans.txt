@@ -1,20 +1,46 @@
 # Iteration 001D-B2-R3 — Security Scan Evidence (AC-16)
 
-## 1. Trivy Explicit Secret Scan (`--scanners secret`)
+## 1. Semgrep AC-16 Scan (GitHub Actions Linux Runner — PASSED)
+- **Repository:** `https://github.com/buntywaghmare/TotalERP`
+- **Branch:** `feat/iter-001d-b2-r3-semgrep-and-commit-integrity`
+- **Exact Tested Commit SHA:** `a82f3c50f88f3df4be75e9db21cb02c6afe7c988`
+- **Workflow File:** `.github/workflows/semgrep-ac16.yml` (faithful translation of `.gitlab-ci.yml`)
+- **Passing Run URL:** `https://github.com/buntywaghmare/TotalERP/actions/runs/49103718216`
+- **Job ID:** `151047427421` (`semgrep_ac16`) — **Conclusion: `success`**
+- **Container Image:** `semgrep/semgrep:latest` on `ubuntu-latest`
+- **Artifact Uploaded:** `semgrep-ac16-evidence` (ID `16671063886`, `1783` bytes; contains `semgrep-ac16.json` + `semgrep-ac16.log`)
+- **Exact Command:**
+  ```sh
+  semgrep scan --config p/python --config p/security-audit --config p/owasp-top-ten --config p/secrets --severity ERROR --severity WARNING --error --metrics=off --json-output=semgrep-ac16.json backend/app backend/tests backend/alembic backend/scripts
+  ```
+- **Step Results (verified via GitHub Actions API):**
+  - `Initialize containers`: `success`
+  - `Checkout repository`: `success`
+  - `Record Git revision and Semgrep version`: `success`
+  - `Run Semgrep AC-16 scan`: `success` (includes POSIX `sh` `$?` exit-code capture + `python3` validation of `semgrep-ac16.json` confirming valid JSON, results, errors, scanned & skipped paths)
+  - `Upload Semgrep AC-16 artifacts`: `success`
+- **Prior Run History (honest audit trail):**
+  - Run `49103033420` (`ee0b502`): `failure` (container `git` `safe.directory` check before Semgrep step).
+  - Run `49103214139` (`74cf552`): `failure` (exit code `2` due to Bash-only `${PIPESTATUS[0]}` inside POSIX `/bin/sh`). **User independently inspected log:** Ubuntu `26.04.1`, Semgrep **`1.188.0`**, **233 rules run**, **17 targets scanned**, **0 findings** (9 files skipped by default `.semgrepignore` rules). Fixed in `a82f3c5` using POSIX `sh` `$?` capture without weakening any rule pack, severity, or scan scope.
+  - Run `49103718216` (`a82f3c5`): **`success`**.
+- **Note on AC-19:** The FastAPI `create_session` credential-verification static-analysis rule remains a mandatory **`001D-B3`** gate (not claimed complete in `B2-R3`).
+
+## 2. Trivy Explicit Secret Scan (`--scanners secret`)
 - **Tool:** Trivy `0.77.0`
 - **Command:** `trivy fs --scanners secret --format json --output docs/handoffs/iteration-001d-b2-r3/trivy-secrets.json --exit-code 0 backend`
 - **Exit Code:** `0`
 - **Parsed Result:** `results=1 vulns=0 secrets=0` (explicit numeric zero secrets)
 - **Artifact:** `docs/handoffs/iteration-001d-b2-r3/trivy-secrets.json`
 
-## 2. Trivy Vulnerability Scan (`--scanners vuln --severity HIGH,CRITICAL`)
+## 3. Trivy Vulnerability Scan (`--scanners vuln --severity HIGH,CRITICAL`)
 - **Tool:** Trivy `0.77.0`
 - **Command:** `trivy fs --scanners vuln --severity HIGH,CRITICAL --format json --output docs/handoffs/iteration-001d-b2-r3/trivy-vulns.json --exit-code 0 backend`
 - **Exit Code:** `0`
 - **Parsed Result:** `results=1 vulns=0 secrets=0` (explicit numeric zero `HIGH`/`CRITICAL` vulnerabilities)
 - **Artifact:** `docs/handoffs/iteration-001d-b2-r3/trivy-vulns.json`
 
-## 3. Semgrep AC-16 Scan (Linux CI Runner)
-- **Status:** **PENDING REMOTE EXECUTION** (NOT claimed as passing)
-- **CI Workflow Prepared:** `.gitlab-ci.yml` (`semgrep_ac16` job using `semgrep/semgrep:latest`, rule packs `p/python`, `p/security-audit`, `p/owasp-top-ten`, `p/secrets`, `--severity ERROR --severity WARNING --error --metrics=off`, scanning `backend/app backend/tests backend/alembic backend/scripts`)
-- **Blocker:** No Git remote (`git remote -v` is empty) and neither `gh` nor `glab` CLI is installed locally. Awaiting Product Owner repository remote URL to push `feat/iter-001d-b2-r3-semgrep-and-commit-integrity` and capture the real Linux CI Semgrep output/exit code.
+## 4. `pip-audit`
+- Captured verbatim in `verification-output.txt`:
+  - Command: `pip-audit --skip-editable`
+  - Exit code: `0`
+  - Result: `No known vulnerabilities found`
