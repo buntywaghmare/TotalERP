@@ -1,0 +1,20 @@
+# Iteration 001D-B2-R3 — Security Scan Evidence (AC-16)
+
+## 1. Trivy Explicit Secret Scan (`--scanners secret`)
+- **Tool:** Trivy `0.77.0`
+- **Command:** `trivy fs --scanners secret --format json --output docs/handoffs/iteration-001d-b2-r3/trivy-secrets.json --exit-code 0 backend`
+- **Exit Code:** `0`
+- **Parsed Result:** `results=1 vulns=0 secrets=0` (explicit numeric zero secrets)
+- **Artifact:** `docs/handoffs/iteration-001d-b2-r3/trivy-secrets.json`
+
+## 2. Trivy Vulnerability Scan (`--scanners vuln --severity HIGH,CRITICAL`)
+- **Tool:** Trivy `0.77.0`
+- **Command:** `trivy fs --scanners vuln --severity HIGH,CRITICAL --format json --output docs/handoffs/iteration-001d-b2-r3/trivy-vulns.json --exit-code 0 backend`
+- **Exit Code:** `0`
+- **Parsed Result:** `results=1 vulns=0 secrets=0` (explicit numeric zero `HIGH`/`CRITICAL` vulnerabilities)
+- **Artifact:** `docs/handoffs/iteration-001d-b2-r3/trivy-vulns.json`
+
+## 3. Semgrep AC-16 Scan (Linux CI Runner)
+- **Status:** **PENDING REMOTE EXECUTION** (NOT claimed as passing)
+- **CI Workflow Prepared:** `.gitlab-ci.yml` (`semgrep_ac16` job using `semgrep/semgrep:latest`, rule packs `p/python`, `p/security-audit`, `p/owasp-top-ten`, `p/secrets`, `--severity ERROR --severity WARNING --error --metrics=off`, scanning `backend/app backend/tests backend/alembic backend/scripts`)
+- **Blocker:** No Git remote (`git remote -v` is empty) and neither `gh` nor `glab` CLI is installed locally. Awaiting Product Owner repository remote URL to push `feat/iter-001d-b2-r3-semgrep-and-commit-integrity` and capture the real Linux CI Semgrep output/exit code.

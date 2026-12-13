@@ -1,0 +1,751 @@
+{
+  "SchemaVersion": 2,
+  "Trivy": {
+    "Version": "0.77.0"
+  },
+  "ReportID": "01a26f19-2014-7700-9098-4a78bcd2b503",
+  "CreatedAt": "2026-12-13T16:40:47.3164588+05:30",
+  "ArtifactName": "backend",
+  "ArtifactType": "filesystem",
+  "Results": [
+    {
+      "Target": "uv.lock",
+      "Class": "lang-pkgs",
+      "Type": "uv",
+      "Packages": [
+        {
+          "ID": "global-erp-saas-backend@0.1.0",
+          "Name": "global-erp-saas-backend",
+          "Identifier": {
+            "PURL": "pkg:pypi/global-erp-saas-backend@0.1.0",
+            "UID": "9230ae973a98c21f"
+          },
+          "Version": "0.1.0",
+          "Relationship": "root",
+          "DependsOn": [
+            "alembic@1.20.1",
+            "argon2-cffi@25.1.0",
+            "cryptography@51.0.1",
+            "mypy@2.4.1",
+            "pip-audit@2.10.1",
+            "psycopg@3.3.10",
+            "pyjwt@2.15.1",
+            "pytest@9.2.0",
+            "ruff@0.17.7",
+            "sqlalchemy@2.1.10"
+          ],
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "alembic@1.20.1",
+          "Name": "alembic",
+          "Identifier": {
+            "PURL": "pkg:pypi/alembic@1.20.1",
+            "UID": "d6f96c542d927354"
+          },
+          "Version": "1.20.1",
+          "Relationship": "direct",
+          "DependsOn": [
+            "mako@1.4.3",
+            "sqlalchemy@2.1.10",
+            "typing-extensions@4.16.0"
+          ],
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "argon2-cffi@25.1.0",
+          "Name": "argon2-cffi",
+          "Identifier": {
+            "PURL": "pkg:pypi/argon2-cffi@25.1.0",
+            "UID": "5ec766f3bab8a3f7"
+          },
+          "Version": "25.1.0",
+          "Relationship": "direct",
+          "DependsOn": [
+            "argon2-cffi-bindings@26.2.0"
+          ],
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "cryptography@51.0.1",
+          "Name": "cryptography",
+          "Identifier": {
+            "PURL": "pkg:pypi/cryptography@51.0.1",
+            "UID": "696ddc72d0f00dc4"
+          },
+          "Version": "51.0.1",
+          "Relationship": "direct",
+          "DependsOn": [
+            "cffi@2.1.1"
+          ],
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "mypy@2.4.1",
+          "Name": "mypy",
+          "Identifier": {
+            "PURL": "pkg:pypi/mypy@2.4.1",
+            "UID": "d02d0fef1bc919f5"
+          },
+          "Version": "2.4.1",
+          "Relationship": "direct",
+          "DependsOn": [
+            "ast-serialize@0.13.1",
+            "librt@0.17.0",
+            "mypy-extensions@1.2.0",
+            "pathspec@1.1.1",
+            "typing-extensions@4.16.0"
+          ],
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "pip-audit@2.10.1",
+          "Name": "pip-audit",
+          "Identifier": {
+            "PURL": "pkg:pypi/pip-audit@2.10.1",
+            "UID": "1d916eb0ed45206d"
+          },
+          "Version": "2.10.1",
+          "Relationship": "direct",
+          "DependsOn": [
+            "cachecontrol@0.15.0",
+            "cyclonedx-python-lib@11.14.0",
+            "packaging@26.4",
+            "pip-api@0.0.35",
+            "pip-requirements-parser@32.0.1",
+            "platformdirs@4.14.10",
+            "requests@2.34.2",
+            "rich@15.0.0",
+            "tomli-w@1.2.0",
+            "tomli@2.5.0"
+          ],
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "psycopg@3.3.10",
+          "Name": "psycopg",
+          "Identifier": {
+            "PURL": "pkg:pypi/psycopg@3.3.10",
+            "UID": "5a78055d13ba837e"
+          },
+          "Version": "3.3.10",
+          "Relationship": "direct",
+          "DependsOn": [
+            "psycopg-binary@3.3.10",
+            "typing-extensions@4.16.0",
+            "tzdata@2026.6"
+          ],
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "pyjwt@2.15.1",
+          "Name": "pyjwt",
+          "Identifier": {
+            "PURL": "pkg:pypi/pyjwt@2.15.1",
+            "UID": "ce135c911f8d18b6"
+          },
+          "Version": "2.15.1",
+          "Relationship": "direct",
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "pytest@9.2.0",
+          "Name": "pytest",
+          "Identifier": {
+            "PURL": "pkg:pypi/pytest@9.2.0",
+            "UID": "29c67d522619a212"
+          },
+          "Version": "9.2.0",
+          "Relationship": "direct",
+          "DependsOn": [
+            "colorama@0.4.6",
+            "iniconfig@2.3.1",
+            "packaging@26.4",
+            "pluggy@1.7.0",
+            "pygments@2.21.0"
+          ],
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "ruff@0.17.7",
+          "Name": "ruff",
+          "Identifier": {
+            "PURL": "pkg:pypi/ruff@0.17.7",
+            "UID": "b6879b627d7ec6f3"
+          },
+          "Version": "0.17.7",
+          "Relationship": "direct",
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "sqlalchemy@2.1.10",
+          "Name": "sqlalchemy",
+          "Identifier": {
+            "PURL": "pkg:pypi/sqlalchemy@2.1.10",
+            "UID": "375fd37fefccb746"
+          },
+          "Version": "2.1.10",
+          "Relationship": "direct",
+          "DependsOn": [
+            "typing-extensions@4.16.0"
+          ],
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "argon2-cffi-bindings@26.2.0",
+          "Name": "argon2-cffi-bindings",
+          "Identifier": {
+            "PURL": "pkg:pypi/argon2-cffi-bindings@26.2.0",
+            "UID": "9a25623963ad7fc"
+          },
+          "Version": "26.2.0",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "DependsOn": [
+            "cffi@2.1.1"
+          ],
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "ast-serialize@0.13.1",
+          "Name": "ast-serialize",
+          "Identifier": {
+            "PURL": "pkg:pypi/ast-serialize@0.13.1",
+            "UID": "a03f2ccceb87b01a"
+          },
+          "Version": "0.13.1",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "boolean-py@5.0",
+          "Name": "boolean-py",
+          "Identifier": {
+            "PURL": "pkg:pypi/boolean-py@5.0",
+            "UID": "ab277dbbc78476b2"
+          },
+          "Version": "5.0",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "cachecontrol@0.15.0",
+          "Name": "cachecontrol",
+          "Identifier": {
+            "PURL": "pkg:pypi/cachecontrol@0.15.0",
+            "UID": "97f1c101d497f6f"
+          },
+          "Version": "0.15.0",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "DependsOn": [
+            "filelock@4.5.3",
+            "msgpack@1.2.4",
+            "requests@2.34.2"
+          ],
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "certifi@2026.11.20",
+          "Name": "certifi",
+          "Identifier": {
+            "PURL": "pkg:pypi/certifi@2026.11.20",
+            "UID": "7a75c106bab1e37a"
+          },
+          "Version": "2026.11.20",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "cffi@2.1.1",
+          "Name": "cffi",
+          "Identifier": {
+            "PURL": "pkg:pypi/cffi@2.1.1",
+            "UID": "ea88ecf6c656ca53"
+          },
+          "Version": "2.1.1",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "DependsOn": [
+            "pycparser@3.12"
+          ],
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "charset-normalizer@3.5.3",
+          "Name": "charset-normalizer",
+          "Identifier": {
+            "PURL": "pkg:pypi/charset-normalizer@3.5.3",
+            "UID": "19803937eaab2148"
+          },
+          "Version": "3.5.3",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "colorama@0.4.6",
+          "Name": "colorama",
+          "Identifier": {
+            "PURL": "pkg:pypi/colorama@0.4.6",
+            "UID": "a9b0f41cf3bb79cc"
+          },
+          "Version": "0.4.6",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "cyclonedx-python-lib@11.14.0",
+          "Name": "cyclonedx-python-lib",
+          "Identifier": {
+            "PURL": "pkg:pypi/cyclonedx-python-lib@11.14.0",
+            "UID": "48ea91ac196c429c"
+          },
+          "Version": "11.14.0",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "DependsOn": [
+            "license-expression@30.4.4",
+            "packageurl-python@0.17.6",
+            "py-serializable@2.2.0",
+            "sortedcontainers@2.4.0",
+            "typing-extensions@4.16.0"
+          ],
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "defusedxml@0.7.1",
+          "Name": "defusedxml",
+          "Identifier": {
+            "PURL": "pkg:pypi/defusedxml@0.7.1",
+            "UID": "73fca51180147f95"
+          },
+          "Version": "0.7.1",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "filelock@4.5.3",
+          "Name": "filelock",
+          "Identifier": {
+            "PURL": "pkg:pypi/filelock@4.5.3",
+            "UID": "6de8321626d248ba"
+          },
+          "Version": "4.5.3",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "idna@3.22",
+          "Name": "idna",
+          "Identifier": {
+            "PURL": "pkg:pypi/idna@3.22",
+            "UID": "8fe89b39da6281e7"
+          },
+          "Version": "3.22",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "iniconfig@2.3.1",
+          "Name": "iniconfig",
+          "Identifier": {
+            "PURL": "pkg:pypi/iniconfig@2.3.1",
+            "UID": "2ff8fa9660602baf"
+          },
+          "Version": "2.3.1",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "librt@0.17.0",
+          "Name": "librt",
+          "Identifier": {
+            "PURL": "pkg:pypi/librt@0.17.0",
+            "UID": "9eb6d3b44082f83e"
+          },
+          "Version": "0.17.0",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "DependsOn": [
+            "mypy-extensions@1.2.0"
+          ],
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "license-expression@30.4.4",
+          "Name": "license-expression",
+          "Identifier": {
+            "PURL": "pkg:pypi/license-expression@30.4.4",
+            "UID": "f42eeb07a4c8d1cc"
+          },
+          "Version": "30.4.4",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "DependsOn": [
+            "boolean-py@5.0"
+          ],
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "mako@1.4.3",
+          "Name": "mako",
+          "Identifier": {
+            "PURL": "pkg:pypi/mako@1.4.3",
+            "UID": "55a98e6b6c277227"
+          },
+          "Version": "1.4.3",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "DependsOn": [
+            "markupsafe@3.0.4"
+          ],
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "markdown-it-py@4.3.0",
+          "Name": "markdown-it-py",
+          "Identifier": {
+            "PURL": "pkg:pypi/markdown-it-py@4.3.0",
+            "UID": "315c342069c863ac"
+          },
+          "Version": "4.3.0",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "DependsOn": [
+            "mdurl@0.1.2"
+          ],
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "markupsafe@3.0.4",
+          "Name": "markupsafe",
+          "Identifier": {
+            "PURL": "pkg:pypi/markupsafe@3.0.4",
+            "UID": "3ca7cd92bfa4d167"
+          },
+          "Version": "3.0.4",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "mdurl@0.1.2",
+          "Name": "mdurl",
+          "Identifier": {
+            "PURL": "pkg:pypi/mdurl@0.1.2",
+            "UID": "9dc632b33acb56d1"
+          },
+          "Version": "0.1.2",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "msgpack@1.2.4",
+          "Name": "msgpack",
+          "Identifier": {
+            "PURL": "pkg:pypi/msgpack@1.2.4",
+            "UID": "bbad2860e1cb1ee5"
+          },
+          "Version": "1.2.4",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "mypy-extensions@1.2.0",
+          "Name": "mypy-extensions",
+          "Identifier": {
+            "PURL": "pkg:pypi/mypy-extensions@1.2.0",
+            "UID": "4a60fe1a3bd2d194"
+          },
+          "Version": "1.2.0",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "packageurl-python@0.17.6",
+          "Name": "packageurl-python",
+          "Identifier": {
+            "PURL": "pkg:pypi/packageurl-python@0.17.6",
+            "UID": "95e06e0a0a5369ac"
+          },
+          "Version": "0.17.6",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "packaging@26.4",
+          "Name": "packaging",
+          "Identifier": {
+            "PURL": "pkg:pypi/packaging@26.4",
+            "UID": "3c93f236bbe50342"
+          },
+          "Version": "26.4",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "pathspec@1.1.1",
+          "Name": "pathspec",
+          "Identifier": {
+            "PURL": "pkg:pypi/pathspec@1.1.1",
+            "UID": "5461a91c92013aeb"
+          },
+          "Version": "1.1.1",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "pip@26.3.1",
+          "Name": "pip",
+          "Identifier": {
+            "PURL": "pkg:pypi/pip@26.3.1",
+            "UID": "2a55f04afb9146c0"
+          },
+          "Version": "26.3.1",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "pip-api@0.0.35",
+          "Name": "pip-api",
+          "Identifier": {
+            "PURL": "pkg:pypi/pip-api@0.0.35",
+            "UID": "b3d24fe3787f7d86"
+          },
+          "Version": "0.0.35",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "DependsOn": [
+            "pip@26.3.1"
+          ],
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "pip-requirements-parser@32.0.1",
+          "Name": "pip-requirements-parser",
+          "Identifier": {
+            "PURL": "pkg:pypi/pip-requirements-parser@32.0.1",
+            "UID": "40d689e733aced21"
+          },
+          "Version": "32.0.1",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "DependsOn": [
+            "packaging@26.4",
+            "pyparsing@3.3.3"
+          ],
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "platformdirs@4.14.10",
+          "Name": "platformdirs",
+          "Identifier": {
+            "PURL": "pkg:pypi/platformdirs@4.14.10",
+            "UID": "5efac4da7fa9cab0"
+          },
+          "Version": "4.14.10",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "pluggy@1.7.0",
+          "Name": "pluggy",
+          "Identifier": {
+            "PURL": "pkg:pypi/pluggy@1.7.0",
+            "UID": "7ca71b8af1b9c3f1"
+          },
+          "Version": "1.7.0",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "psycopg-binary@3.3.10",
+          "Name": "psycopg-binary",
+          "Identifier": {
+            "PURL": "pkg:pypi/psycopg-binary@3.3.10",
+            "UID": "92dcd9ca6363a5b9"
+          },
+          "Version": "3.3.10",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "py-serializable@2.2.0",
+          "Name": "py-serializable",
+          "Identifier": {
+            "PURL": "pkg:pypi/py-serializable@2.2.0",
+            "UID": "b165d2dc68a67fe8"
+          },
+          "Version": "2.2.0",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "DependsOn": [
+            "defusedxml@0.7.1"
+          ],
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "pycparser@3.12",
+          "Name": "pycparser",
+          "Identifier": {
+            "PURL": "pkg:pypi/pycparser@3.12",
+            "UID": "9530ade7f45fc79d"
+          },
+          "Version": "3.12",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "pygments@2.21.0",
+          "Name": "pygments",
+          "Identifier": {
+            "PURL": "pkg:pypi/pygments@2.21.0",
+            "UID": "2c187de8ce1ac8e"
+          },
+          "Version": "2.21.0",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "pyparsing@3.3.3",
+          "Name": "pyparsing",
+          "Identifier": {
+            "PURL": "pkg:pypi/pyparsing@3.3.3",
+            "UID": "7991cb47f824cb23"
+          },
+          "Version": "3.3.3",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "requests@2.34.2",
+          "Name": "requests",
+          "Identifier": {
+            "PURL": "pkg:pypi/requests@2.34.2",
+            "UID": "214e4a483d610231"
+          },
+          "Version": "2.34.2",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "DependsOn": [
+            "certifi@2026.11.20",
+            "charset-normalizer@3.5.3",
+            "idna@3.22",
+            "urllib3@2.8.0"
+          ],
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "rich@15.0.0",
+          "Name": "rich",
+          "Identifier": {
+            "PURL": "pkg:pypi/rich@15.0.0",
+            "UID": "1ffcc13dc7898682"
+          },
+          "Version": "15.0.0",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "DependsOn": [
+            "markdown-it-py@4.3.0",
+            "pygments@2.21.0"
+          ],
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "sortedcontainers@2.4.0",
+          "Name": "sortedcontainers",
+          "Identifier": {
+            "PURL": "pkg:pypi/sortedcontainers@2.4.0",
+            "UID": "1efd551281d1b791"
+          },
+          "Version": "2.4.0",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "tomli@2.5.0",
+          "Name": "tomli",
+          "Identifier": {
+            "PURL": "pkg:pypi/tomli@2.5.0",
+            "UID": "f313d56876043266"
+          },
+          "Version": "2.5.0",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "tomli-w@1.2.0",
+          "Name": "tomli-w",
+          "Identifier": {
+            "PURL": "pkg:pypi/tomli-w@1.2.0",
+            "UID": "190fce7c2aa11b8c"
+          },
+          "Version": "1.2.0",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "typing-extensions@4.16.0",
+          "Name": "typing-extensions",
+          "Identifier": {
+            "PURL": "pkg:pypi/typing-extensions@4.16.0",
+            "UID": "23fd9c45aea880bf"
+          },
+          "Version": "4.16.0",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "tzdata@2026.6",
+          "Name": "tzdata",
+          "Identifier": {
+            "PURL": "pkg:pypi/tzdata@2026.6",
+            "UID": "bd91da82ee7a1163"
+          },
+          "Version": "2026.6",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "AnalyzedBy": "uv"
+        },
+        {
+          "ID": "urllib3@2.8.0",
+          "Name": "urllib3",
+          "Identifier": {
+            "PURL": "pkg:pypi/urllib3@2.8.0",
+            "UID": "6353a420d9741a83"
+          },
+          "Version": "2.8.0",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "AnalyzedBy": "uv"
+        }
+      ]
+    }
+  ]
+}
