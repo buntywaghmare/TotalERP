@@ -4,9 +4,11 @@ version = "0.1.0"
 description = "Global ERP SaaS backend — Milestone 1 security foundation."
 requires-python = ">=3.12"
 dependencies = [
+  "alembic>=1.14,<2.0",
   "argon2-cffi==25.1.0",
   "cryptography==51.0.1",
   "pyjwt==2.15.1",
+  "sqlalchemy>=2.0,<3.0",
 ]
 
 [project.optional-dependencies]
@@ -31,6 +33,9 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
+
+[tool.ruff.lint.per-file-ignores]
+"alembic/versions/*.py" = ["E501"]
 
 [tool.mypy]
 python_version = "3.12"
