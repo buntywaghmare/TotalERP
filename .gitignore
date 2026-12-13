@@ -25,6 +25,9 @@ test-results/
 # Graphify generated artifacts (keep local graphify-out/; regenerate with `graphify update .`)
 graphify-out/
 
+# Local ChatGPT handoff URL config (never stores cookies/tokens)
+scripts/chatgpt_handoff/handoff_config.json
+
 # Infrastructure / Terraform
 .terraform/
 *.tfstate

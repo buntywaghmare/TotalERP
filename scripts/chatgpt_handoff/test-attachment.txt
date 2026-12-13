@@ -1,0 +1,4 @@
+Global ERP SaaS — ChatGPT Automated Handoff Smoke Test Attachment
+Date: 2026-12-13
+Purpose: Harmless test file verifying authenticated Chrome DevTools MCP upload & response loop.
+No secrets, tokens, or production data included.

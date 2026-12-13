@@ -1,0 +1,6 @@
+{
+  "conversation_url": "https://chatgpt.com/c/<REPLACE-WITH-VERIFIED-CONVERSATION-ID>",
+  "conversation_title_hint": "Global ERP SaaS",
+  "verified_at": null,
+  "cdp_endpoint": "http://127.0.0.1:9222"
+}
