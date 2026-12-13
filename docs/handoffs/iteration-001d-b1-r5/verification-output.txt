@@ -1,0 +1,201 @@
+=== Iteration 001D-B1-R5 Complete Verification ===
+Timestamp: 2026-12-13T15:52:07.9692375+05:30
+=== COMMAND: uv sync --locked --extra dev ===
+Using CPython 3.12.10 interpreter at: C:\Users\waghm\AppData\Local\Programs\Python\Python312\python.exe
+Creating virtual environment at: C:\Users\waghm\AppData\Local\Temp\erp_001d_b1r5_venv
+Resolved 53 packages in 21ms
+Installed 53 packages in 2.84s
+ + alembic==1.20.1
+ + argon2-cffi==25.1.0
+ + argon2-cffi-bindings==26.2.0
+ + ast-serialize==0.13.1
+ + boolean-py==5.0
+ + cachecontrol==0.15.0
+ + certifi==2026.11.20
+ + cffi==2.1.1
+ + charset-normalizer==3.5.3
+ + colorama==0.4.6
+ + cryptography==51.0.1
+ + cyclonedx-python-lib==11.14.0
+ + defusedxml==0.7.1
+ + filelock==4.5.3
+ + global-erp-saas-backend==0.1.0 (from file:///C:/Users/waghm/.gemini/antigravity/scratch/global-erp-saas/backend)
+ + idna==3.22
+ + iniconfig==2.3.1
+ + librt==0.17.0
+ + license-expression==30.4.4
+ + mako==1.4.3
+ + markdown-it-py==4.3.0
+ + markupsafe==3.0.4
+ + mdurl==0.1.2
+ + msgpack==1.2.4
+ + mypy==2.4.1
+ + mypy-extensions==1.2.0
+ + packageurl-python==0.17.6
+ + packaging==26.4
+ + pathspec==1.1.1
+ + pip==26.3.1
+ + pip-api==0.0.35
+ + pip-audit==2.10.1
+ + pip-requirements-parser==32.0.1
+ + platformdirs==4.14.10
+ + pluggy==1.7.0
+ + psycopg==3.3.10
+ + psycopg-binary==3.3.10
+ + py-serializable==2.2.0
+ + pycparser==3.12
+ + pygments==2.21.0
+ + pyjwt==2.15.1
+ + pyparsing==3.3.3
+ + pytest==9.2.0
+ + requests==2.34.2
+ + rich==15.0.0
+ + ruff==0.17.7
+ + sortedcontainers==2.4.0
+ + sqlalchemy==2.1.10
+ + tomli==2.5.0
+ + tomli-w==1.2.0
+ + typing-extensions==4.16.0
+ + tzdata==2026.6
+ + urllib3==2.8.0
+EXIT_CODE: 0
+
+=== COMMAND: alembic upgrade head ===
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 0001_auth_rls_foundation, Milestone 1 Rev 6 — 11 tables, integrity triggers, RLS policies, grants, system seed.
+EXIT_CODE: 0
+
+=== COMMAND: pytest -v ===
+============================= test session starts =============================
+platform win32 -- Python 3.12.10, pytest-9.2.0, pluggy-1.7.0 -- C:\Users\waghm\AppData\Local\Temp\erp_001d_b1r5_venv\Scripts\python.exe
+cachedir: .pytest_cache
+rootdir: C:\Users\waghm\.gemini\antigravity\scratch\global-erp-saas\backend
+configfile: pyproject.toml
+testpaths: tests
+plugins: platformdirs-4.14.10
+collecting ... collected 103 items
+
+tests/test_audit_validation.py::test_valid_metadata_passes PASSED        [  0%]
+tests/test_audit_validation.py::test_rejects_forbidden_secret_keys[password] PASSED [  1%]
+tests/test_audit_validation.py::test_rejects_forbidden_secret_keys[Password_Hash] PASSED [  2%]
+tests/test_audit_validation.py::test_rejects_forbidden_secret_keys[refresh_token] PASSED [  3%]
+tests/test_audit_validation.py::test_rejects_forbidden_secret_keys[invite_token_hash] PASSED [  4%]
+tests/test_audit_validation.py::test_rejects_forbidden_secret_keys[secret] PASSED [  5%]
+tests/test_audit_validation.py::test_rejects_forbidden_secret_keys[cookie] PASSED [  6%]
+tests/test_audit_validation.py::test_rejects_forbidden_secret_keys[Authorization] PASSED [  7%]
+tests/test_audit_validation.py::test_rejects_forbidden_secret_keys[api_key] PASSED [  8%]
+tests/test_audit_validation.py::test_rejects_forbidden_secret_keys[private_key] PASSED [  9%]
+tests/test_audit_validation.py::test_rejects_nested_forbidden_key PASSED [ 10%]
+tests/test_audit_validation.py::test_rejects_excessive_nesting_depth PASSED [ 11%]
+tests/test_audit_validation.py::test_rejects_oversized_metadata PASSED   [ 12%]
+tests/test_audit_validation.py::test_auth_event_allowlist_blocks_internal_and_mutation_forgery[auth.refresh_reuse_detected] PASSED [ 13%]
+tests/test_audit_validation.py::test_auth_event_allowlist_blocks_internal_and_mutation_forgery[auth.login.succeeded] PASSED [ 14%]
+tests/test_audit_validation.py::test_auth_event_allowlist_blocks_internal_and_mutation_forgery[tenancy.org.created] PASSED [ 15%]
+tests/test_audit_validation.py::test_auth_event_allowlist_blocks_internal_and_mutation_forgery[tenancy.org.updated] PASSED [ 16%]
+tests/test_audit_validation.py::test_preauth_event_allowlist PASSED      [ 17%]
+tests/test_audit_validation.py::test_rejects_nan_and_infinity[nan] PASSED [ 18%]
+tests/test_audit_validation.py::test_rejects_nan_and_infinity[inf] PASSED [ 19%]
+tests/test_audit_validation.py::test_rejects_nan_and_infinity[-inf] PASSED [ 20%]
+tests/test_audit_validation.py::test_rejects_cyclic_dict_and_list PASSED [ 21%]
+tests/test_audit_validation.py::test_rejects_unsupported_json_object_type PASSED [ 22%]
+tests/test_authorization_policy.py::test_tenant_header_mismatch_rejected PASSED [ 23%]
+tests/test_authorization_policy.py::test_non_owner_cannot_assign_sensitive_permissions PASSED [ 24%]
+tests/test_authorization_policy.py::test_actor_cannot_grant_permission_they_do_not_hold PASSED [ 25%]
+tests/test_authorization_policy.py::test_tenant_owner_can_assign_held_sensitive_permissions PASSED [ 26%]
+tests/test_authorization_policy.py::test_cross_tenant_mutation_ownership_denied[auth:membership:manage] PASSED [ 27%]
+tests/test_authorization_policy.py::test_cross_tenant_mutation_ownership_denied[auth:role:assign] PASSED [ 28%]
+tests/test_authorization_policy.py::test_non_owner_cannot_assign_or_invite_sensitive_custom_role[auth:role:assign] PASSED [ 29%]
+tests/test_authorization_policy.py::test_non_owner_cannot_assign_or_invite_sensitive_custom_role[auth:membership:invite] PASSED [ 30%]
+tests/test_authorization_policy.py::test_role_assignment_rejects_foreign_role_and_org_and_inactive_org PASSED [ 31%]
+tests/test_config.py::test_production_requires_secure_cookies PASSED     [ 32%]
+tests/test_config.py::test_rejects_wildcard_cors_origin PASSED           [ 33%]
+tests/test_config.py::test_rejects_jwt_ttl_over_15_minutes PASSED        [ 33%]
+tests/test_config.py::test_valid_production_settings_accepted PASSED     [ 34%]
+tests/test_env_smoke.py::test_environment_smoke PASSED                   [ 35%]
+tests/test_identity_security.py::test_password_policy_bounds PASSED      [ 36%]
+tests/test_identity_security.py::test_argon2id_hash_verify_and_dummy_params_match_production PASSED [ 37%]
+tests/test_identity_security.py::test_hash_password_rejects_caller_configurable_weak_params PASSED [ 38%]
+tests/test_identity_security.py::test_malformed_argon2_hash_returns_false_safely[] PASSED [ 39%]
+tests/test_identity_security.py::test_malformed_argon2_hash_returns_false_safely[not-a-hash] PASSED [ 40%]
+tests/test_identity_security.py::test_malformed_argon2_hash_returns_false_safely[$argon2id$v=19$corrupt] PASSED [ 41%]
+tests/test_identity_security.py::test_malformed_argon2_hash_returns_false_safely[$2b$12$abc] PASSED [ 42%]
+tests/test_identity_security.py::test_opaque_token_hash_is_32_bytes_and_not_raw PASSED [ 43%]
+tests/test_identity_security.py::test_eddsa_jwt_roundtrip PASSED         [ 44%]
+tests/test_identity_security.py::test_rejects_alg_none_and_hs256_confusion PASSED [ 45%]
+tests/test_identity_security.py::test_rejects_wrong_audience_and_expired_token PASSED [ 46%]
+tests/test_identity_security.py::test_jwt_ttl_boundaries_accepted[60] PASSED [ 47%]
+tests/test_identity_security.py::test_jwt_ttl_boundaries_accepted[900] PASSED [ 48%]
+tests/test_identity_security.py::test_jwt_ttl_invalid_values_rejected[59] PASSED [ 49%]
+tests/test_identity_security.py::test_jwt_ttl_invalid_values_rejected[901] PASSED [ 50%]
+tests/test_identity_security.py::test_jwt_ttl_invalid_values_rejected[-1] PASSED [ 51%]
+tests/test_identity_security.py::test_jwt_ttl_invalid_values_rejected[0] PASSED [ 52%]
+tests/test_identity_security.py::test_jwt_ttl_invalid_values_rejected[86400] PASSED [ 53%]
+tests/test_identity_security.py::test_jwt_ttl_invalid_values_rejected[True] PASSED [ 54%]
+tests/test_identity_security.py::test_jwt_ttl_invalid_values_rejected[False] PASSED [ 55%]
+tests/test_identity_security.py::test_jwt_ttl_invalid_values_rejected[600] PASSED [ 56%]
+tests/test_identity_security.py::test_jwt_ttl_invalid_values_rejected[60.5] PASSED [ 57%]
+tests/test_identity_security.py::test_jwt_missing_oid_claim_rejected PASSED [ 58%]
+tests/test_identity_security.py::test_jwt_non_null_uuid_oid_accepted PASSED [ 59%]
+tests/test_lifecycle_logic.py::test_startup_timeout_triggers_stop_and_retains_manifest_if_stop_fails PASSED [ 60%]
+tests/test_lifecycle_logic.py::test_stop_zero_but_process_alive_fails_and_retains_manifest PASSED [ 61%]
+tests/test_lifecycle_logic.py::test_delete_failure_retains_manifest PASSED [ 62%]
+tests/test_lifecycle_logic.py::test_manifest_deleted_only_after_stop_and_delete_succeed PASSED [ 63%]
+tests/test_lifecycle_logic.py::test_shared_snapshot_comparison_matrix[None-None-NOT_CHECKED] PASSED [ 64%]
+tests/test_lifecycle_logic.py::test_shared_snapshot_comparison_matrix[before1-after1-FAILED] PASSED [ 65%]
+tests/test_lifecycle_logic.py::test_shared_snapshot_comparison_matrix[before2-after2-FAILED] PASSED [ 66%]
+tests/test_lifecycle_logic.py::test_shared_snapshot_comparison_matrix[before3-after3-FAILED] PASSED [ 66%]
+tests/test_lifecycle_logic.py::test_shared_snapshot_comparison_matrix[before4-after4-FAILED] PASSED [ 67%]
+tests/test_lifecycle_logic.py::test_shared_snapshot_comparison_matrix[before5-after5-FAILED] PASSED [ 68%]
+tests/test_lifecycle_logic.py::test_shared_snapshot_comparison_matrix[before6-after6-UNCHANGED] PASSED [ 69%]
+tests/test_pg_roles_bootstrap.py::test_disposable_cluster_guard_anchored_matrix PASSED [ 70%]
+tests/test_pg_roles_bootstrap.py::test_caller_cannot_override_anchored_root_via_env PASSED [ 71%]
+tests/test_pg_roles_bootstrap.py::test_manifest_validation_rejects_missing_and_mismatched PASSED [ 72%]
+tests/test_pg_roles_bootstrap.py::test_manifest_rejects_different_directory_inside_same_approved_root PASSED [ 73%]
+tests/test_pg_roles_bootstrap.py::test_run_bootstrap_refuses_without_flag_and_executes_zero_sql PASSED [ 74%]
+tests/test_pg_roles_bootstrap.py::test_expected_roles_exist_with_exact_rev6_attributes PASSED [ 75%]
+tests/test_pg_roles_bootstrap.py::test_zero_cross_role_memberships PASSED [ 76%]
+tests/test_pg_roles_bootstrap.py::test_schema_ownership_and_create_lockdown PASSED [ 77%]
+tests/test_pg_roles_bootstrap.py::test_erp_app_cannot_perform_privileged_operations PASSED [ 78%]
+tests/test_pg_roles_bootstrap.py::test_role_connectivity_login_roles_only PASSED [ 79%]
+tests/test_pg_roles_bootstrap.py::test_bootstrap_script_is_idempotent PASSED [ 80%]
+tests/test_pg_roles_bootstrap.py::test_bootstrap_fails_closed_on_unintended_membership PASSED [ 81%]
+tests/test_pg_roles_bootstrap.py::test_cleanup_after_assertion_failure_leaves_zero_residuals PASSED [ 82%]
+tests/test_pg_roles_bootstrap.py::test_bootstrap_ignores_unrelated_role_memberships PASSED [ 83%]
+tests/test_pg_roles_bootstrap.py::test_database_is_postgresql_18_localhost_only PASSED [ 84%]
+tests/test_pg_schema_rls.py::test_all_11_tables_have_enable_and_force_rls PASSED [ 85%]
+tests/test_pg_schema_rls.py::test_all_5_integrity_triggers_installed PASSED [ 86%]
+tests/test_pg_schema_rls.py::test_system_roles_and_sensitive_permissions_seeded PASSED [ 87%]
+tests/test_pg_schema_rls.py::test_user_sessions_has_no_invite_columns_and_not_null_user_id PASSED [ 88%]
+tests/test_pg_schema_rls.py::test_root_org_integrity_and_cycle_prevention PASSED [ 89%]
+tests/test_pg_schema_rls.py::test_cross_tenant_role_and_refresh_family_integrity PASSED [ 90%]
+tests/test_pg_schema_rls.py::test_audit_log_is_immutable PASSED          [ 91%]
+tests/test_pg_schema_rls.py::test_fail_closed_rls_and_cross_tenant_isolation_all_tables PASSED [ 92%]
+tests/test_pg_schema_rls.py::test_complete_rev6_privilege_matrix PASSED  [ 93%]
+tests/test_pg_schema_rls.py::test_pg_policies_catalog_matches_rev6_contract PASSED [ 94%]
+tests/test_pg_schema_rls.py::test_role_permissions_rls_isolation_direct_queries PASSED [ 95%]
+tests/test_pg_schema_rls.py::test_organization_positive_and_negative_updates_as_erp_app PASSED [ 96%]
+tests/test_pg_schema_rls.py::test_independent_guc_context_matrix_and_malformed_uuids PASSED [ 97%]
+tests/test_pg_schema_rls.py::test_exhaustive_rev6_column_allowlists PASSED [ 98%]
+tests/test_pg_schema_rls.py::test_exhaustive_5role_11table_privilege_matrix PASSED [ 99%]
+tests/test_pg_schema_rls.py::test_role_permissions_writes_denied_and_malformed_user_uuid PASSED [100%]
+
+============================= 103 passed in 7.83s =============================
+EXIT_CODE: 0
+
+=== COMMAND: ruff check app tests alembic ===
+All checks passed!
+EXIT_CODE: 0
+
+=== COMMAND: mypy --strict app tests ===
+Success: no issues found in 18 source files
+EXIT_CODE: 0
+
+=== COMMAND: pip-audit --skip-editable ===
+No known vulnerabilities found
+Name                    Skip Reason
+----------------------- -------------------------------
+global-erp-saas-backend distribution marked as editable
+EXIT_CODE: 0
+
+Disposable Cleanup Complete: True

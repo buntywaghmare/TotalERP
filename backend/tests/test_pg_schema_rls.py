@@ -824,25 +824,8 @@ def test_pg_policies_catalog_matches_rev6_contract() -> None:
         assert tuple(sorted(str(r) for r in roles)) == exp_roles, f"{key} roles mismatch"
         norm_q = _norm_expr(qual)
         norm_w = _norm_expr(with_check)
-        if exp_qual is not None:
-            assert norm_q == exp_qual, f"{key} USING mismatch: {norm_q!r} != {exp_qual!r}"
-        if exp_wc is not None:
-            assert norm_w == exp_wc, f"{key} WITH CHECK mismatch: {norm_w!r} != {exp_wc!r}"
-
-        # Subquery-bearing policies verified explicitly for every security clause.
-        if key == ("users", "users_app_read"):
-            assert norm_q is not None and user_eq in norm_q and tenant_eq in norm_q
-            assert "tenant_memberships" in norm_q and norm_w is None
-        elif key == ("role_permissions", "rp_app_read"):
-            assert norm_q is not None and "roles" in norm_q and tenant_eq in norm_q
-            assert "tenant_idisnull" in norm_q and norm_w is None
-        elif key == ("role_permissions", "rp_definer_write"):
-            assert norm_q is not None and "is_system=false" in norm_q
-            assert norm_w is not None and "is_system=false" in norm_w
-        elif key == ("membership_roles", "mr_prov_insert"):
-            assert norm_q is None and norm_w is not None
-            assert "organization_idisnull" in norm_w and "tenant_owner" in norm_w
-            assert "is_system=true" in norm_w and "tenant_idisnull" in norm_w
+        assert norm_q == exp_qual, f"{key} USING mismatch: {norm_q!r} != {exp_qual!r}"
+        assert norm_w == exp_wc, f"{key} WITH CHECK mismatch: {norm_w!r} != {exp_wc!r}"
 
 
 def test_role_permissions_rls_isolation_direct_queries() -> None:
@@ -1083,6 +1066,16 @@ def test_exhaustive_rev6_column_allowlists() -> None:
             "replaced_by_id",
             "revoked_at",
         }
+        # Full table-wide S/I column sets for erp_auth_definer on auth/session/token tables.
+        for tbl in ("users", "tenant_memberships", "user_sessions", "refresh_tokens"):
+            cur.execute(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_schema = 'public' AND table_name = %s;",
+                (tbl,),
+            )
+            all_cols = {str(r[0]) for r in cur.fetchall()}
+            assert _cols_with_priv("erp_auth_definer", tbl, "SELECT") == all_cols
+            assert _cols_with_priv("erp_auth_definer", tbl, "INSERT") == all_cols
 
 
 def test_exhaustive_5role_11table_privilege_matrix() -> None:
