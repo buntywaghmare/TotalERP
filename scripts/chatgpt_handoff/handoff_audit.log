@@ -48,3 +48,12 @@
 {"ts":"2026-12-13T07:56:09.328Z","step":"fill_prompt","status":"OK"}
 {"ts":"2026-12-13T07:56:16.277Z","step":"send_message","status":"OK"}
 {"ts":"2026-12-13T07:57:43.047Z","step":"save_review","status":"OK","detail":"C:\\Users\\waghm\\.gemini\\antigravity\\scratch\\global-erp-saas\\docs\\handoffs\\iteration-001c-r1\\chatgpt-review.md (10296 chars)"}
+{"ts":"2026-12-13T07:58:52.518Z","step":"mcp_init","status":"OK"}
+{"ts":"2026-12-13T07:58:53.437Z","step":"verify_tab","status":"OK","detail":"pageId=1"}
+{"ts":"2026-12-13T07:58:53.442Z","step":"zip_validate","status":"OK","detail":"81986 bytes sha256=5f9e863085ca"}
+{"ts":"2026-12-13T07:58:54.219Z","step":"verify_url_dom","status":"OK","detail":"articleCount=4 bodyLen=20598"}
+{"ts":"2026-12-13T07:58:54.873Z","step":"upload_file_cdp","status":"OK","detail":"nodeId=170 inputs=4"}
+{"ts":"2026-12-13T07:58:56.610Z","step":"verify_attachment","status":"OK","detail":"iteration-001c-r2.zip"}
+{"ts":"2026-12-13T07:58:59.260Z","step":"fill_prompt","status":"OK"}
+{"ts":"2026-12-13T07:59:04.949Z","step":"send_message","status":"OK"}
+{"ts":"2026-12-13T08:00:16.173Z","step":"save_review","status":"OK","detail":"C:\\Users\\waghm\\.gemini\\antigravity\\scratch\\global-erp-saas\\docs\\handoffs\\iteration-001c-r2\\chatgpt-review.md (8871 chars)"}
