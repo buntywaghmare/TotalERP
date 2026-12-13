@@ -35,16 +35,31 @@ jobs:
 
       - name: Run Semgrep AC-16 scan
         id: semgrep
+        shell: sh
         run: |
-          set -o pipefail
+          set -eu
           CMD="semgrep scan --config p/python --config p/security-audit --config p/owasp-top-ten --config p/secrets --severity ERROR --severity WARNING --error --metrics=off --json-output=semgrep-ac16.json backend/app backend/tests backend/alembic backend/scripts"
           echo "=== COMMAND ==="
           echo "$CMD"
           set +e
-          $CMD 2>&1 | tee semgrep-ac16.log
-          EXIT_CODE=${PIPESTATUS[0]}
+          $CMD > semgrep-ac16.log 2>&1
+          EXIT_CODE=$?
           set -e
+          cat semgrep-ac16.log
           echo "SEMGREP_EXIT_CODE=$EXIT_CODE" | tee -a semgrep-ac16.log
+          python3 -c '
+          import json
+          with open("semgrep-ac16.json", encoding="utf-8") as f:
+              data = json.load(f)
+          print("JSON_VALID=true")
+          print("SEMGREP_RESULTS=" + str(len(data.get("results", []))))
+          print("SEMGREP_ERRORS=" + str(len(data.get("errors", []))))
+          print("SEMGREP_SCANNED=" + str(len(data.get("paths", {}).get("scanned", []))))
+          skipped = data.get("paths", {}).get("skipped", [])
+          print("SEMGREP_SKIPPED=" + str(len(skipped)))
+          for item in skipped:
+              print("SKIPPED_ITEM:", item.get("path"), item.get("reason"))
+          ' | tee -a semgrep-ac16.log
           echo "exit_code=$EXIT_CODE" >> "$GITHUB_OUTPUT"
           {
             echo "### Semgrep AC-16 Scan Result"
