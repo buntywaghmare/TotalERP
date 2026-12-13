@@ -53,20 +53,10 @@ def validate_password_policy(password: str) -> None:
         raise IdentitySecurityError(f"Password must not exceed {MAX_PASSWORD_LENGTH} characters.")
 
 
-def hash_password(
-    password: str,
-    *,
-    memory_cost: int = PROD_ARGON2_MEMORY_COST,
-    time_cost: int = PROD_ARGON2_TIME_COST,
-    parallelism: int = PROD_ARGON2_PARALLELISM,
-) -> str:
+def hash_password(password: str) -> str:
+    """Hashes a password strictly using approved production Argon2id parameters."""
     validate_password_policy(password)
-    hasher = PasswordHasher(
-        memory_cost=memory_cost,
-        time_cost=time_cost,
-        parallelism=parallelism,
-    )
-    return hasher.hash(password)
+    return _PROD_HASHER.hash(password)
 
 
 def verify_password(password_hash: str, password: str) -> bool:
@@ -78,11 +68,16 @@ def verify_password(password_hash: str, password: str) -> bool:
         return False
 
 
-def dummy_verify_password(password: str) -> bool:
-    """Runs Argon2id verify using the exact production-cost dummy hash."""
+def dummy_verify_password(password: str) -> None:
+    """Runs production-cost Argon2id verify for unknown emails.
+
+    Intentionally returns None so callers cannot accidentally treat its
+    return value as an authentication result.
+    """
     if len(password) > MAX_PASSWORD_LENGTH:
-        return False
-    return verify_password(DUMMY_PASSWORD_HASH, password)
+        return None
+    verify_password(DUMMY_PASSWORD_HASH, password)
+    return None
 
 
 def generate_opaque_token() -> str:

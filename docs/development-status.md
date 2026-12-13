@@ -1,33 +1,33 @@
 # Global ERP SaaS — Development Status
 
 **Last Updated:** 2026-12-13  
-**Active Branch:** `feat/iter-001a-security-corrections`
+**Design Revision:** **Rev 6** (`database-design.md`, `acceptance-criteria.md`)  
+**Active Branch:** `feat/iter-001b-review-corrections` (from `4762130`)
 
-## Completed Milestones
-- **Environment Setup & Independent Audit:** Tools, 9 custom agents, 4 custom skills, UI/UX Pro Max (<24 KB), Graphify, initial commit `9d4f1a9` on `main`.
-- **Milestone 1 Design (Rev 1 → Rev 5 + Rev 6/7 contract updates):** Specs, PG18 RLS DB design, `ADR-0001`, `SEC-01`–`SEC-35`.
-- **Iteration 001 (`feat/iter-001-security-foundation`, commit `0f75d6c`):** Pure-Python security foundation (30/30 tests).
+## Implementation Status Classification (Honest Truth)
+| Category | Status |
+| :--- | :--- |
+| **Implemented & tested Python functionality** | `backend/app/core/config.py`, `backend/app/modules/audit/validation.py`, `backend/app/modules/identity/security.py`, `backend/app/modules/authorization/policy.py` (unit-tested with `pytest`, `ruff`, `mypy --strict`, `pip-audit`, and fresh venv install). |
+| **Specified but unimplemented SQL contracts** | All 11 tables, 5-role bootstrap, RLS policies, triggers, and `erp_auth.*` `SECURITY DEFINER` functions in `database-design.md` (Rev 6). Zero Alembic migrations written yet. |
+| **Untested PostgreSQL RLS behaviour** | **`SEC-01` through `SEC-35` DB-layer tests have NOT been executed** and are **NOT claimed passed** (PostgreSQL 18 / Docker are not installed). |
+| **Pending API integration** | FastAPI HTTP routers, middleware, cookie/CSRF transport, and frontend auth UI are not implemented yet. |
 
-## Current Milestone
-- **Milestone 1 — Iteration 001A (Complete — awaiting independent review):**
-  - Fixed Argon2 dummy hash cost parity (`m=65536, t=3, p=2`) + malformed hash handling (`A1`, `A5`).
-  - Rejected `NaN`/`Infinity`/`-Infinity` in audit metadata (`A5`).
-  - Enforced actual target-role permission checks on role assignment & invitations + cross-tenant mutation ownership (`A2`, `A3`).
-  - Added canonical pinned `backend/pyproject.toml` + `backend/uv.lock` (46 packages) and verified fresh temp venv install (`A4`).
-  - **Verification:** `pytest` **42 passed**, `ruff` clean, `mypy --strict` clean, `pip-audit` **0 vulnerabilities**.
+## Completed Iterations
+- **Environment Setup (`main` `9d4f1a9`):** Tools, 9 agents, 4 skills, UI/UX Pro Max (<24 KB), Graphify.
+- **Iteration 001 (`feat/iter-001-security-foundation` `0f75d6c`):** Initial pure-Python security foundation (30 unit tests).
+- **Iteration 001A (`feat/iter-001a-security-corrections` `7f0af8d` / `4762130`):** Argon2 parity, `NaN`/`Infinity`, role/org checks, `uv.lock`, Chrome DevTools MCP registration.
+- **Iteration 001B (current — awaiting independent review):** Closed `001A-01` through `001A-05` and synced docs to **Rev 6**.
+
+## Autonomous Loop & Browser Handoff Status
+- **Loop State:** **PAUSED (NOT running)** — `chrome-devtools` MCP server is registered in `agy mcp list`, but **no MCP tools are mounted in this old conversation** (requires a NEW Antigravity conversation after reload), and the dedicated Chrome tab is still on `https://chatgpt.com/` homepage (not the `/c/<id>` conversation URL).
 
 ## Pending Tasks / Blockers
-- **ChatGPT automated browser upload (Part B):** Chrome DevTools MCP server tools are not mounted in this session; built-in `browser` subagent is isolated from external Chrome tabs. One-time setup needed (see `docs/handoffs/iteration-001a/known-issues.md`).
-- **PostgreSQL 18 / Docker** not installed (awaiting Product Owner approval before Iteration 002).
-- **Python 3.14** not installed (local venv on Python `3.12.10`).
-
-## Failed Tests
-- **0 failed** (`pytest`: 42 passed, 0 failed). DB-layer `SEC-01`–`SEC-35` tests remain deferred pending PG18.
+- Independent review of `docs/handoffs/iteration-001b.zip` in ChatGPT.
+- Product Owner approval before installing **PostgreSQL 18** / Docker or **Python 3.14**.
+- Iteration 002 (not started): `bootstrap_db.sql`, SQLAlchemy models, `tenant_context.py`, Alembic `0001_auth_rls_foundation.py`, and real PG18 `SEC-01`–`SEC-35` tests.
 
 ## Git Commits
 - `main`: `9d4f1a9`
 - `feat/iter-001-security-foundation`: `0f75d6c`
-- `feat/iter-001a-security-corrections`: Iteration 001A commit created with this handoff (`git log -n 3 --oneline` for exact SHA).
-
-## Next Recommended Task
-Complete independent review of `docs/handoffs/iteration-001a.zip` in ChatGPT (and configure one-time browser access if automated uploads are desired), then await Product Owner approval for Iteration 002 / PostgreSQL 18.
+- `feat/iter-001a-security-corrections`: `7f0af8d` → `4762130`
+- `feat/iter-001b-review-corrections`: Iteration 001B commit created with this handoff (`git log -n 4 --oneline`).

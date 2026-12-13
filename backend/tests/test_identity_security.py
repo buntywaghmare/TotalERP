@@ -47,16 +47,23 @@ def test_password_policy_bounds() -> None:
 
 def test_argon2id_hash_verify_and_dummy_params_match_production() -> None:
     pw = "StrongPassphrase!2026"
-    pw_hash = hash_password(pw, memory_cost=8192, time_cost=1, parallelism=1)
-    assert pw_hash.startswith("$argon2id$")
-    assert verify_password(pw_hash, pw) is True
-    assert verify_password(pw_hash, "WrongPassword!2026") is False
+    pw_hash = hash_password(pw)
     expected_params = (
         f"$argon2id$v=19$m={PROD_ARGON2_MEMORY_COST},"
         f"t={PROD_ARGON2_TIME_COST},p={PROD_ARGON2_PARALLELISM}$"
     )
+    assert pw_hash.startswith(expected_params)
+    assert verify_password(pw_hash, pw) is True
+    assert verify_password(pw_hash, "WrongPassword!2026") is False
     assert DUMMY_PASSWORD_HASH.startswith(expected_params)
-    assert dummy_verify_password("WrongPassword!2026") is False
+    result = dummy_verify_password("WrongPassword!2026")  # type: ignore[func-returns-value]
+    assert result is None
+    assert not bool(result)
+
+
+def test_hash_password_rejects_caller_configurable_weak_params() -> None:
+    with pytest.raises(TypeError):
+        hash_password("StrongPassphrase!2026", memory_cost=8192)  # type: ignore[call-arg]
 
 
 @pytest.mark.parametrize("bad_hash", ["", "not-a-hash", "$argon2id$v=19$corrupt", "$2b$12$abc"])

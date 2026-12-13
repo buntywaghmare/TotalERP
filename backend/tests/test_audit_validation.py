@@ -51,10 +51,19 @@ def test_rejects_oversized_metadata() -> None:
         validate_audit_metadata({"blob": "x" * 5000})
 
 
-def test_auth_event_allowlist_blocks_internal_forgery() -> None:
+@pytest.mark.parametrize(
+    "forged_event",
+    [
+        "auth.refresh_reuse_detected",
+        "auth.login.succeeded",
+        "tenancy.org.created",
+        "tenancy.org.updated",
+    ],
+)
+def test_auth_event_allowlist_blocks_internal_and_mutation_forgery(forged_event: str) -> None:
     assert validate_auth_audit_event("auth.access_denied") == "WARN"
     with pytest.raises(AuditValidationError, match="allowlisted"):
-        validate_auth_audit_event("auth.refresh_reuse_detected")
+        validate_auth_audit_event(forged_event)
 
 
 def test_preauth_event_allowlist() -> None:
@@ -67,3 +76,20 @@ def test_preauth_event_allowlist() -> None:
 def test_rejects_nan_and_infinity(bad_num: float) -> None:
     with pytest.raises(AuditValidationError, match="NaN|Infinity"):
         validate_audit_metadata({"metric": bad_num})
+
+
+def test_rejects_cyclic_dict_and_list() -> None:
+    cyclic_dict: dict[str, object] = {}
+    cyclic_dict["self"] = cyclic_dict
+    with pytest.raises(AuditValidationError, match="cyclic"):
+        validate_audit_metadata(cyclic_dict)
+
+    cyclic_list: list[object] = []
+    cyclic_list.append(cyclic_list)
+    with pytest.raises(AuditValidationError, match="cyclic"):
+        validate_audit_metadata({"items": cyclic_list})
+
+
+def test_rejects_unsupported_json_object_type() -> None:
+    with pytest.raises(AuditValidationError, match="Unsupported"):
+        validate_audit_metadata({"bad": {1, 2, 3}})
