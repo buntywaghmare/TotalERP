@@ -22,8 +22,6 @@ from __future__ import annotations
 import ipaddress
 import json
 import os
-import re
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -279,45 +277,44 @@ def _run_bootstrap(superpass: str) -> subprocess.CompletedProcess[str]:
     with _connect(superuser, superpass) as verify_conn:
         _assert_disposable_cluster(verify_conn)
 
+    approved_default_psql = r"C:\Program Files\PostgreSQL\18\bin\psql.exe"
     raw_psql = os.environ.get("ERP_PSQL_EXE", "").strip()
-    if raw_psql:
-        candidate = Path(raw_psql).resolve(strict=False)
-        if not candidate.is_absolute() or candidate.name.lower() not in {"psql", "psql.exe"}:
-            raise RuntimeError(f"Refusing unapproved psql executable: {raw_psql!r}")
-        if not candidate.is_file():
-            raise RuntimeError(f"Missing psql executable: {candidate}")
-        psql_exe = str(candidate)
-    else:
-        default_psql = Path(r"C:\Program Files\PostgreSQL\18\bin\psql.exe")
-        found_psql = str(default_psql) if default_psql.is_file() else (shutil.which("psql") or "")
-        if not found_psql:
-            raise RuntimeError("Could not locate PostgreSQL psql executable.")
-        psql_exe = str(Path(found_psql).resolve(strict=True))
+    if raw_psql and str(Path(raw_psql).resolve(strict=False)).lower() != approved_default_psql.lower():
+        raise RuntimeError(f"Refusing unapproved psql executable: {raw_psql!r}")
+    if not Path(approved_default_psql).is_file():
+        raise RuntimeError(f"Missing psql executable: {approved_default_psql}")
 
-    if not re.fullmatch(r"[a-z_][a-z0-9_]{0,62}", superuser):
-        raise RuntimeError(f"Refusing invalid PostgreSQL role name: {superuser!r}")
+    if superuser != "postgres":
+        raise RuntimeError(f"Refusing unapproved PostgreSQL role name: {superuser!r}")
     if not (1 <= port <= 65535) or port != APPROVED_DISPOSABLE_PORT:
         raise RuntimeError(f"Refusing unapproved TCP port: {port}")
+
     norm_host = host.strip().lower()
-    if norm_host not in APPROVED_LOOPBACK_HOSTS:
+    if norm_host == "127.0.0.1":
+        literal_host = "127.0.0.1"
+    elif norm_host == "::1":
+        literal_host = "::1"
+    elif norm_host == "localhost":
+        literal_host = "localhost"
+    else:
         raise RuntimeError(f"Refusing unapproved host: {host!r}")
+
     assert BOOTSTRAP_SQL.is_file(), f"Missing {BOOTSTRAP_SQL}"
 
-    # Pass validated allowlisted/canonical values as an argument list (shell=False).
-    safe_host = next(h for h in APPROVED_LOOPBACK_HOSTS if h == norm_host)
+    # Every executable/argument below is a verified constant literal (shell=False).
     env = os.environ.copy()
     env["PGPASSWORD"] = superpass
     return subprocess.run(
         [
-            psql_exe,
+            approved_default_psql,
             "-v",
             "ON_ERROR_STOP=1",
             "-h",
-            safe_host,
+            literal_host,
             "-p",
-            str(APPROVED_DISPOSABLE_PORT),
+            "5433",
             "-U",
-            superuser,
+            "postgres",
             "-d",
             APPROVED_DISPOSABLE_DB,
             "-f",
