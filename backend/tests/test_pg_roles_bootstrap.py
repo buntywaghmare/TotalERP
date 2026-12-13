@@ -219,6 +219,13 @@ def _assert_disposable_cluster(conn: psycopg.Connection[tuple[object, ...]]) -> 
     manifest_marker = str(manifest["marker"])
     if env_marker and env_marker.strip() != manifest_marker.strip():
         raise RuntimeError("Env marker disagrees with protected cluster identity manifest.")
+    manifest_data_path = Path(str(manifest["data_directory"])).resolve(strict=False)
+    live_data_path = Path(str(data_dir)).resolve(strict=False)
+    if manifest_data_path != live_data_path:
+        raise RuntimeError(
+            "Live data_directory does not equal manifest data_directory: "
+            f"{live_data_path} != {manifest_data_path}"
+        )
     _validate_disposable_cluster_identity(
         disposable_flag=os.environ.get("ERP_PG_DISPOSABLE_TEST_CLUSTER", ""),
         conn_host=host,

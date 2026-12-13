@@ -261,27 +261,33 @@ try {
 
     # Stop if START_REQUESTED or STARTED (even if readiness timed out!)
     if ($lifecycleState -in @('START_REQUESTED', 'STARTED') -and (Test-Path -LiteralPath $testData)) {
-        Assert-NoReparsePoint $testData
-        Set-LifecycleState 'STOP_REQUESTED'
-        $sp = Start-Process -FilePath $pgctl -ArgumentList "-D `"$testData`" -m fast stop -w -t 30" -Wait -PassThru -WindowStyle Hidden -RedirectStandardOutput $stopOut -RedirectStandardError $stopErr
-        $stopExit = $sp.ExitCode
-        $vLines.Add("pg_ctl stop exit code: $stopExit")
+        try {
+            Assert-NoReparsePoint $testData
+            Set-LifecycleState 'STOP_REQUESTED'
+            $sp = Start-Process -FilePath $pgctl -ArgumentList "-D `"$testData`" -m fast stop -w -t 30" -Wait -PassThru -WindowStyle Hidden -RedirectStandardOutput $stopOut -RedirectStandardError $stopErr
+            $stopExit = $sp.ExitCode
+            $vLines.Add("pg_ctl stop exit code: $stopExit")
 
-        $remainingPids = @()
-        for ($j = 0; $j -lt 20; $j++) {
-            $remainingPids = Get-DisposablePostgresPids -DataDir $testData
-            & $pgready -h 127.0.0.1 -p $testPort -q
-            $portDown = ($LASTEXITCODE -ne 0)
-            if ($remainingPids.Count -eq 0 -and $portDown) { break }
-            Start-Sleep -Milliseconds 500
+            $remainingPids = @()
+            for ($j = 0; $j -lt 20; $j++) {
+                $remainingPids = Get-DisposablePostgresPids -DataDir $testData
+                & $pgready -h 127.0.0.1 -p $testPort -q
+                $portDown = ($LASTEXITCODE -ne 0)
+                if ($remainingPids.Count -eq 0 -and $portDown) { break }
+                Start-Sleep -Milliseconds 500
+            }
+            $clusterStopped = ($stopExit -eq 0 -and $remainingPids.Count -eq 0)
+            if ($clusterStopped) {
+                Set-LifecycleState 'STOPPED'
+            } else {
+                $vLines.Add("WARNING: Shutdown incomplete; remaining PIDs: $($remainingPids -join ', ')")
+            }
+        } catch {
+            $clusterStopped = $false
+            $vLines.Add("ERROR during shutdown: $($_.Exception.Message)")
+        } finally {
+            Remove-Item -Path $stopOut, $stopErr -Force -ErrorAction SilentlyContinue
         }
-        $clusterStopped = ($stopExit -eq 0 -and $remainingPids.Count -eq 0)
-        if ($clusterStopped) {
-            Set-LifecycleState 'STOPPED'
-        } else {
-            $vLines.Add("WARNING: Shutdown incomplete; remaining PIDs: $($remainingPids -join ', ')")
-        }
-        Remove-Item -Path $stopOut, $stopErr -Force -ErrorAction SilentlyContinue
     } elseif ($lifecycleState -eq 'INITIALIZED') {
         # Never started; safe to delete directory initialized by this run.
         $clusterStopped = $true
