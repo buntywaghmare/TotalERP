@@ -1,18 +1,25 @@
-"""Real PostgreSQL 18 role & privilege boundary tests for Iteration 001D-A3.
+"""Real PostgreSQL 18 role & privilege boundary tests for Iteration 001D-A4.
 
-Every cluster-mutating path (including `_run_bootstrap()` and direct GRANT/REVOKE/
-CREATE ROLE/DROP ROLE calls) is gated behind `_assert_disposable_cluster()` with:
-  - Explicit opt-in `ERP_PG_DISPOSABLE_TEST_CLUSTER=1`
-  - Explicit non-shared `ERP_PG_PORT` (refuses 5432) and `ERP_PG_DB` (refuses global_erp_dev)
-  - Explicit `ERP_PG_DISPOSABLE_TEST_ROOT` canonical containment check
-  - Rejection of shared `Program Files/PostgreSQL/18/data`
-  - PostgreSQL major version == 18 check
+Every cluster-mutating path is gated by `_assert_disposable_cluster()` against
+**independently anchored** constants (NOT derived from connection env vars):
+  - Approved host: loopback only (`127.0.0.1`, `::1`, `localhost`)
+  - Approved port: `5433` (never `5432`)
+  - Approved DB: `erp_role_test_disposable` (never `global_erp_dev`)
+  - Approved canonical root: `%LOCALAPPDATA%/GlobalERP-Dev/disposable-pg-root`
+    (cannot be overridden by any `ERP_PG_*` env var)
+  - PostgreSQL major version: `18` (`180000 <= server_version_num < 190000`)
+  - Live DB identity marker: `pg_catalog.shobj_description(oid, 'pg_database')`
+    must match `global_erp_disposable_cluster:<uuid>` stamped by the launcher.
 
-No unsafe default port 5432 or `global_erp_dev` fallback exists for mutation tests.
+Trust boundary: if an attacker has arbitrary local code execution as the OS user
+running the tests, they can modify both the launcher and test code. This guard
+prevents accidental misconfiguration, caller env-var overrides, and unapproved
+PostgreSQL clusters from ever receiving cluster-wide role mutations.
 """
 
 from __future__ import annotations
 
+import ipaddress
 import os
 import subprocess
 from pathlib import Path
@@ -20,6 +27,13 @@ from pathlib import Path
 import psycopg
 import pytest
 from psycopg import errors
+
+# --- Independently anchored disposable cluster constants (NOT env-overridable) ---
+APPROVED_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
+APPROVED_DISPOSABLE_PORT = 5433
+APPROVED_DISPOSABLE_DB = "erp_role_test_disposable"
+CLUSTER_MARKER_PREFIX = "global_erp_disposable_cluster:"
+SHARED_DEV_DATA_FRAGMENTS = ("program files/postgresql/18/data",)
 
 EXPECTED_ROLES = {
     "erp_migrator": True,
@@ -30,7 +44,28 @@ EXPECTED_ROLES = {
 }
 
 BOOTSTRAP_SQL = Path(__file__).resolve().parent.parent / "scripts" / "bootstrap_db.sql"
-SHARED_DEV_DATA_FRAGMENTS = ("program files/postgresql/18/data",)
+
+
+def _anchored_disposable_root() -> Path:
+    """Return the fixed OS-user disposable test root (never read from ERP_PG_*)."""
+    local_app_data = os.environ.get("LOCALAPPDATA", "").strip()
+    if local_app_data:
+        return (Path(local_app_data) / "GlobalERP-Dev" / "disposable-pg-root").resolve(
+            strict=False
+        )
+    return (Path.home() / ".local" / "share" / "global-erp-dev" / "disposable-pg-root").resolve(
+        strict=False
+    )
+
+
+def _is_loopback_host(host: str) -> bool:
+    clean = host.strip().lower()
+    if clean == "localhost":
+        return True
+    try:
+        return ipaddress.ip_interface(clean).ip.is_loopback
+    except ValueError:
+        return False
 
 
 def _conn_params() -> tuple[str, int, str, str]:
@@ -58,47 +93,46 @@ def _require_superpass() -> str:
     return pw
 
 
-def _validate_disposable_cluster_params(
+def _validate_disposable_cluster_identity(
     *,
     disposable_flag: str,
-    approved_test_root: str,
-    expected_dbname: str,
+    conn_host: str,
+    server_addr: str | None,
+    server_port: int,
+    configured_port: int,
     dbname: str,
-    expected_port: str,
-    port: str,
     data_directory: str,
     server_version_num: int,
+    expected_marker: str,
+    live_db_comment: str | None,
+    anchored_root: Path | None = None,
 ) -> None:
     if disposable_flag != "1":
         raise RuntimeError(
             "Refusing cluster-wide mutation: set ERP_PG_DISPOSABLE_TEST_CLUSTER=1."
         )
-    if not approved_test_root.strip():
+    if not _is_loopback_host(conn_host):
+        raise RuntimeError(f"Refusing cluster-wide mutation on non-loopback host: {conn_host!r}")
+    if server_addr is not None and not _is_loopback_host(server_addr):
         raise RuntimeError(
-            "Refusing cluster-wide mutation: ERP_PG_DISPOSABLE_TEST_ROOT must be set."
+            f"Refusing cluster-wide mutation: server endpoint is non-loopback: {server_addr!r}"
         )
-    if dbname.strip().lower() == "global_erp_dev":
-        raise RuntimeError("Refusing cluster-wide mutation on shared DB 'global_erp_dev'.")
-    if expected_dbname.strip() and dbname.strip() != expected_dbname.strip():
+    if configured_port != APPROVED_DISPOSABLE_PORT or server_port != APPROVED_DISPOSABLE_PORT:
         raise RuntimeError(
-            f"Refusing cluster-wide mutation: DB mismatch ({dbname!r} != {expected_dbname!r})."
+            f"Refusing cluster-wide mutation: port must equal anchored "
+            f"{APPROVED_DISPOSABLE_PORT} (got configured={configured_port}, server={server_port})."
         )
-    if port.strip() == "5432":
-        raise RuntimeError("Refusing cluster-wide mutation on shared default port 5432.")
-    if expected_port.strip() and port.strip() != expected_port.strip():
+    if dbname.strip() != APPROVED_DISPOSABLE_DB:
         raise RuntimeError(
-            f"Refusing cluster-wide mutation: port mismatch ({port!r} != {expected_port!r})."
+            f"Refusing cluster-wide mutation: DB must equal anchored "
+            f"{APPROVED_DISPOSABLE_DB!r} (got {dbname!r})."
         )
     if not (180000 <= server_version_num < 190000):
         raise RuntimeError(
             f"Refusing cluster-wide mutation: expected PG18, got {server_version_num}."
         )
 
-    root_path = Path(approved_test_root).resolve(strict=False)
-    if not root_path.is_absolute():
-        raise RuntimeError(
-            f"Refusing cluster-wide mutation: test root must be absolute: {approved_test_root}"
-        )
+    root_path = (anchored_root or _anchored_disposable_root()).resolve(strict=False)
     data_path = Path(data_directory).resolve(strict=False)
     norm_data = str(data_path).replace("\\", "/").lower()
     for frag in SHARED_DEV_DATA_FRAGMENTS:
@@ -109,30 +143,50 @@ def _validate_disposable_cluster_params(
     if data_path == root_path or not data_path.is_relative_to(root_path):
         raise RuntimeError(
             "Refusing cluster-wide mutation: data_directory "
-            f"{data_path} is not contained inside approved root {root_path}"
+            f"{data_path} is not contained inside anchored root {root_path}"
+        )
+
+    if not expected_marker.startswith(CLUSTER_MARKER_PREFIX):
+        raise RuntimeError(
+            "Refusing cluster-wide mutation: missing or invalid cluster identity marker prefix."
+        )
+    if (live_db_comment or "").strip() != expected_marker.strip():
+        raise RuntimeError(
+            "Refusing cluster-wide mutation: live DB identity marker does not match launcher."
         )
 
 
 def _assert_disposable_cluster(conn: psycopg.Connection[tuple[object, ...]]) -> None:
-    _, expected_port, expected_db, _ = _conn_params()
+    host, _, _, _ = _conn_params()
     with conn.cursor() as cur:
-        cur.execute("SELECT current_database();")
-        dbname = str((cur.fetchone() or ("",))[0])
-        cur.execute("SHOW port;")
-        port = str((cur.fetchone() or ("",))[0])
-        cur.execute("SHOW data_directory;")
-        data_dir = str((cur.fetchone() or ("",))[0])
-        cur.execute("SHOW server_version_num;")
-        ver_num = int(str((cur.fetchone() or ("0",))[0]))
-    _validate_disposable_cluster_params(
+        cur.execute(
+            """
+            SELECT current_database(),
+                   inet_server_addr()::text,
+                   inet_server_port(),
+                   current_setting('port')::int,
+                   current_setting('data_directory'),
+                   current_setting('server_version_num')::int,
+                   pg_catalog.shobj_description(d.oid, 'pg_database')
+            FROM pg_catalog.pg_database d
+            WHERE d.datname = current_database();
+            """
+        )
+        row = cur.fetchone()
+    if row is None:
+        raise RuntimeError("Failed to query live PostgreSQL cluster identity.")
+    dbname, srv_addr, srv_port, cfg_port, data_dir, ver_num, db_comment = row
+    _validate_disposable_cluster_identity(
         disposable_flag=os.environ.get("ERP_PG_DISPOSABLE_TEST_CLUSTER", ""),
-        approved_test_root=os.environ.get("ERP_PG_DISPOSABLE_TEST_ROOT", ""),
-        expected_dbname=expected_db,
-        dbname=dbname,
-        expected_port=str(expected_port),
-        port=port,
-        data_directory=data_dir,
-        server_version_num=ver_num,
+        conn_host=host,
+        server_addr=None if srv_addr is None else str(srv_addr),
+        server_port=int(str(srv_port)) if srv_port is not None else -1,
+        configured_port=int(str(cfg_port)),
+        dbname=str(dbname),
+        data_directory=str(data_dir),
+        server_version_num=int(str(ver_num)),
+        expected_marker=os.environ.get("ERP_PG_DISPOSABLE_MARKER", ""),
+        live_db_comment=None if db_comment is None else str(db_comment),
     )
 
 
@@ -153,12 +207,17 @@ def _assert_zero_managed_memberships(conn: psycopg.Connection[tuple[object, ...]
 
 
 def _run_bootstrap(superpass: str) -> subprocess.CompletedProcess[str]:
-    """Execute bootstrap_db.sql ONLY after live disposable-cluster identity verification."""
+    """Execute bootstrap_db.sql ONLY after live anchored disposable-cluster verification."""
     host, port, dbname, superuser = _conn_params()
     if os.environ.get("ERP_PG_DISPOSABLE_TEST_CLUSTER", "") != "1":
         raise RuntimeError(
             "Refusing cluster-wide mutation: set ERP_PG_DISPOSABLE_TEST_CLUSTER=1."
         )
+    if not _is_loopback_host(host) or port != APPROVED_DISPOSABLE_PORT:
+        raise RuntimeError("Refusing cluster-wide mutation: unapproved host/port.")
+    if dbname != APPROVED_DISPOSABLE_DB:
+        raise RuntimeError("Refusing cluster-wide mutation: unapproved database.")
+
     # Fail closed on live cluster identity before spawning psql subprocess.
     with _connect(superuser, superpass) as verify_conn:
         _assert_disposable_cluster(verify_conn)
@@ -192,96 +251,81 @@ def _run_bootstrap(superpass: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def test_disposable_cluster_guard_blocks_unsafe_targets(tmp_path: Path) -> None:
-    approved_root = str(tmp_path / "approved-pg-root")
-    valid_dir = str(Path(approved_root) / "cluster-a")
-    base: dict[str, object] = {
-        "disposable_flag": "1",
-        "approved_test_root": approved_root,
-        "expected_dbname": "erp_role_test_disposable",
-        "dbname": "erp_role_test_disposable",
-        "expected_port": "5433",
-        "port": "5433",
-        "data_directory": valid_dir,
-        "server_version_num": 180007,
-    }
-    # Valid target passes
-    _validate_disposable_cluster_params(
-        disposable_flag=str(base["disposable_flag"]),
-        approved_test_root=str(base["approved_test_root"]),
-        expected_dbname=str(base["expected_dbname"]),
-        dbname=str(base["dbname"]),
-        expected_port=str(base["expected_port"]),
-        port=str(base["port"]),
-        data_directory=str(base["data_directory"]),
-        server_version_num=180007,
-    )
+def test_disposable_cluster_guard_anchored_matrix(tmp_path: Path) -> None:
+    root = (tmp_path / "GlobalERP-Dev" / "disposable-pg-root").resolve(strict=False)
+    valid_dir = str(root / "pg18-test-cluster")
+    marker = f"{CLUSTER_MARKER_PREFIX}abc123"
 
-    with pytest.raises(RuntimeError, match="ERP_PG_DISPOSABLE_TEST_CLUSTER=1"):
-        _validate_disposable_cluster_params(
-            disposable_flag="0",
-            approved_test_root=approved_root,
-            expected_dbname="erp_role_test_disposable",
-            dbname="erp_role_test_disposable",
-            expected_port="5433",
-            port="5433",
-            data_directory=valid_dir,
-            server_version_num=180007,
-        )
-    with pytest.raises(RuntimeError, match="global_erp_dev"):
-        _validate_disposable_cluster_params(
-            disposable_flag="1",
-            approved_test_root=approved_root,
-            expected_dbname="global_erp_dev",
-            dbname="global_erp_dev",
-            expected_port="5433",
-            port="5433",
-            data_directory=valid_dir,
-            server_version_num=180007,
-        )
-    with pytest.raises(RuntimeError, match="5432"):
-        _validate_disposable_cluster_params(
-            disposable_flag="1",
-            approved_test_root=approved_root,
-            expected_dbname="erp_role_test_disposable",
-            dbname="erp_role_test_disposable",
-            expected_port="5432",
-            port="5432",
-            data_directory=valid_dir,
-            server_version_num=180007,
-        )
+    def _call(**overrides: object) -> None:
+        kwargs: dict[str, object] = {
+            "disposable_flag": "1",
+            "conn_host": "127.0.0.1",
+            "server_addr": "127.0.0.1",
+            "server_port": APPROVED_DISPOSABLE_PORT,
+            "configured_port": APPROVED_DISPOSABLE_PORT,
+            "dbname": APPROVED_DISPOSABLE_DB,
+            "data_directory": valid_dir,
+            "server_version_num": 180007,
+            "expected_marker": marker,
+            "live_db_comment": marker,
+            "anchored_root": root,
+        }
+        kwargs.update(overrides)
+        _validate_disposable_cluster_identity(**kwargs)  # type: ignore[arg-type]
+
+    # 1. Correct anchored identity passes.
+    _call()
+
+    # 2. Correct port, wrong DB -> rejected.
+    with pytest.raises(RuntimeError, match="DB must equal anchored"):
+        _call(dbname="global_erp_dev")
+
+    # 3. Correct DB, wrong port -> rejected.
+    with pytest.raises(RuntimeError, match="port must equal anchored"):
+        _call(server_port=5432, configured_port=5432)
+
+    # 4. Correct port and DB, wrong data directory -> rejected.
+    with pytest.raises(RuntimeError, match="not contained inside anchored root"):
+        _call(data_directory="C:/tmp/not-a-real-test-cluster")
+
+    # 5. Remote host -> rejected.
+    with pytest.raises(RuntimeError, match="non-loopback host"):
+        _call(conn_host="10.0.0.5")
+
+    # 6. Shared PostgreSQL data directory -> rejected.
     with pytest.raises(RuntimeError, match="shared dev data_directory"):
-        _validate_disposable_cluster_params(
-            disposable_flag="1",
-            approved_test_root=approved_root,
-            expected_dbname="erp_role_test_disposable",
-            dbname="erp_role_test_disposable",
-            expected_port="5433",
-            port="5433",
-            data_directory=r"C:\Program Files\PostgreSQL\18\data",
-            server_version_num=180007,
-        )
-    with pytest.raises(RuntimeError, match="not contained inside approved root"):
-        _validate_disposable_cluster_params(
-            disposable_flag="1",
-            approved_test_root=approved_root,
-            expected_dbname="erp_role_test_disposable",
-            dbname="erp_role_test_disposable",
-            expected_port="5433",
-            port="5433",
-            data_directory="C:/tmp/not-a-real-test-cluster",
-            server_version_num=180007,
-        )
+        _call(data_directory=r"C:\Program Files\PostgreSQL\18\data")
+
+    # 7. Missing / mismatched cluster identity marker -> rejected.
+    with pytest.raises(RuntimeError, match="missing or invalid cluster identity marker"):
+        _call(expected_marker="")
+    with pytest.raises(RuntimeError, match="does not match launcher"):
+        _call(live_db_comment=f"{CLUSTER_MARKER_PREFIX}other")
+
+    # 8. Wrong PG major version -> rejected.
     with pytest.raises(RuntimeError, match="expected PG18"):
-        _validate_disposable_cluster_params(
+        _call(server_version_num=170005)
+
+
+def test_caller_cannot_override_anchored_root_via_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ERP_PG_DISPOSABLE_TEST_ROOT", "C:/tmp/attacker-root")
+    monkeypatch.setenv("ERP_PG_PORT", "5433")
+    monkeypatch.setenv("ERP_PG_DB", APPROVED_DISPOSABLE_DB)
+
+    with pytest.raises(RuntimeError, match="not contained inside anchored root"):
+        _validate_disposable_cluster_identity(
             disposable_flag="1",
-            approved_test_root=approved_root,
-            expected_dbname="erp_role_test_disposable",
-            dbname="erp_role_test_disposable",
-            expected_port="5433",
-            port="5433",
-            data_directory=valid_dir,
-            server_version_num=170005,
+            conn_host="127.0.0.1",
+            server_addr="127.0.0.1",
+            server_port=5433,
+            configured_port=5433,
+            dbname=APPROVED_DISPOSABLE_DB,
+            data_directory="C:/tmp/attacker-root/pg18-test-cluster",
+            server_version_num=180007,
+            expected_marker=f"{CLUSTER_MARKER_PREFIX}abc",
+            live_db_comment=f"{CLUSTER_MARKER_PREFIX}abc",
         )
 
 
@@ -298,7 +342,7 @@ def test_run_bootstrap_refuses_without_flag_and_executes_zero_sql(
     monkeypatch.setenv("ERP_PG_DISPOSABLE_TEST_CLUSTER", "0")
     monkeypatch.setenv("ERP_PG_HOST", "127.0.0.1")
     monkeypatch.setenv("ERP_PG_PORT", "5433")
-    monkeypatch.setenv("ERP_PG_DB", "erp_role_test_disposable")
+    monkeypatch.setenv("ERP_PG_DB", APPROVED_DISPOSABLE_DB)
     monkeypatch.setattr(subprocess, "run", _fail_if_called)
 
     with pytest.raises(RuntimeError, match="ERP_PG_DISPOSABLE_TEST_CLUSTER=1"):
@@ -333,13 +377,13 @@ def test_expected_roles_exist_with_exact_rev6_attributes() -> None:
         rolreplication,
         rolinherit,
     ) in rows:
-        assert rolcanlogin is EXPECTED_ROLES[str(rolname)], f"{rolname} LOGIN mismatch"
-        assert rolsuper is False, f"{rolname} must be NOSUPERUSER"
-        assert rolbypassrls is False, f"{rolname} must be NOBYPASSRLS"
-        assert rolcreatedb is False, f"{rolname} must be NOCREATEDB"
-        assert rolcreaterole is False, f"{rolname} must be NOCREATEROLE"
-        assert rolreplication is False, f"{rolname} must be NOREPLICATION"
-        assert rolinherit is False, f"{rolname} must be NOINHERIT"
+        assert rolcanlogin is EXPECTED_ROLES[str(rolname)]
+        assert rolsuper is False
+        assert rolbypassrls is False
+        assert rolcreatedb is False
+        assert rolcreaterole is False
+        assert rolreplication is False
+        assert rolinherit is False
 
 
 def test_zero_cross_role_memberships() -> None:
@@ -354,11 +398,8 @@ def test_schema_ownership_and_create_lockdown() -> None:
     _, _, _, superuser = _conn_params()
     with _connect(superuser, pw) as conn, conn.cursor() as cur:
         cur.execute(
-            """
-            SELECT n.nspname, pg_catalog.pg_get_userbyid(n.nspowner)
-            FROM pg_catalog.pg_namespace n
-            WHERE n.nspname = 'erp_auth';
-            """
+            "SELECT n.nspname, pg_catalog.pg_get_userbyid(n.nspowner) "
+            "FROM pg_catalog.pg_namespace n WHERE n.nspname = 'erp_auth';"
         )
         assert cur.fetchone() == ("erp_auth", "erp_migrator")
 
@@ -370,16 +411,7 @@ def test_schema_ownership_and_create_lockdown() -> None:
                 "has_schema_privilege(%s, 'public', 'CREATE')",
                 (role, role, role, role),
             )
-            usage_auth, create_auth, usage_pub, create_pub = cur.fetchone() or (
-                False,
-                True,
-                False,
-                True,
-            )
-            assert usage_auth is True
-            assert create_auth is False
-            assert usage_pub is True
-            assert create_pub is False
+            assert cur.fetchone() == (True, False, True, False)
 
         cur.execute(
             "SELECT has_schema_privilege('erp_migrator', 'public', 'CREATE'), "
@@ -537,7 +569,7 @@ def test_bootstrap_ignores_unrelated_role_memberships() -> None:
 
 def test_database_is_postgresql_18_localhost_only() -> None:
     pw = _require_superpass()
-    _, expected_port, _, superuser = _conn_params()
+    _, _, _, superuser = _conn_params()
     with _connect(superuser, pw) as conn, conn.cursor() as cur:
         cur.execute("SHOW server_version_num;")
         ver_num = int(str((cur.fetchone() or ("0",))[0]))
@@ -548,4 +580,4 @@ def test_database_is_postgresql_18_localhost_only() -> None:
         assert listen in {"localhost", "127.0.0.1"}
 
         cur.execute("SHOW port;")
-        assert str((cur.fetchone() or ("",))[0]).strip() == str(expected_port)
+        assert int(str((cur.fetchone() or ("0",))[0]).strip()) == APPROVED_DISPOSABLE_PORT
