@@ -10,7 +10,7 @@ import json
 import sys
 from pathlib import Path
 
-EXPECTED_SCANNED_COUNT = 26
+EXPECTED_SCANNED_COUNT = 31
 SCOPE_DIRS = ("backend/app", "backend/tests", "backend/alembic", "backend/scripts")
 
 

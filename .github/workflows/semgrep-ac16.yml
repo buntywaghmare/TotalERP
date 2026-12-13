@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - feat/iter-001d-b2-r3-semgrep-and-commit-integrity
+      - feat/iter-001d-b3-fastapi-auth-rls
   pull_request:
   workflow_dispatch:
 
