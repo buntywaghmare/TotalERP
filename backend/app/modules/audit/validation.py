@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from typing import Any
 
@@ -51,7 +52,10 @@ def _check_value(obj: Any, depth: int) -> None:
             )
         for item in obj:
             _check_value(item, depth + 1)
-    elif obj is not None and not isinstance(obj, (str, int, float, bool)):
+    elif isinstance(obj, float):
+        if not math.isfinite(obj):
+            raise AuditValidationError("Audit metadata must not contain NaN or Infinity.")
+    elif obj is not None and not isinstance(obj, (str, int, bool)):
         raise AuditValidationError(f"Unsupported audit metadata value type: {type(obj).__name__}")
 
 
@@ -59,7 +63,15 @@ def validate_audit_metadata(metadata: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(metadata, dict):
         raise AuditValidationError("Audit metadata must be a JSON object.")
     _check_value(metadata, depth=1)
-    encoded = json.dumps(metadata, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    try:
+        encoded = json.dumps(
+            metadata,
+            separators=(",", ":"),
+            ensure_ascii=False,
+            allow_nan=False,
+        ).encode("utf-8")
+    except ValueError as exc:
+        raise AuditValidationError("Audit metadata contains invalid JSON numeric value.") from exc
     if len(encoded) > MAX_METADATA_BYTES:
         raise AuditValidationError(
             f"Audit metadata exceeds maximum size of {MAX_METADATA_BYTES} bytes."

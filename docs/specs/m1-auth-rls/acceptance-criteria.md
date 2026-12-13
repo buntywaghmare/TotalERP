@@ -12,8 +12,8 @@
 
 ## 2. Tenancy, Organizations, Memberships & RBAC
 - **AC-07 (Tenant Isolation on Switch):** `POST /api/v1/auth/switch-tenant` succeeds only when the target tenant is `active` and the user has an `active` membership; otherwise returns `403`.
-- **AC-08 (Default-Deny Flat RBAC & Custom-Role Protection):** Any endpoint lacking explicit permission for `(membership_id, active_org_id)` (no parent→child inheritance) returns `403`. Custom roles (`auth:role:create`/`auth:role:manage`) run strictly through `erp_auth.*`, cannot grant permissions the actor lacks, and sensitive permissions require `tenant_owner` (`SEC-34`).
-- **AC-09 (Instant Revocation):** Suspending a membership or changing roles increments `auth_version`, immediately invalidating prior access JWTs.
+- **AC-08 (Default-Deny Flat RBAC & Sensitive Role Protection):** Any endpoint lacking explicit permission for `(membership_id, active_org_id)` (no parent→child inheritance) returns `403`. Custom roles (`auth:role:create`/`auth:role:manage`), role assignments (`assign_membership_role`), and invitations (`create_invitation`) inspect **actual target role permissions** (not just role ID/code), disallow granting permissions the actor lacks, and require tenant-wide `tenant_owner` for sensitive permissions (`SEC-34`).
+- **AC-09 (Instant Revocation & Cross-Tenant Mutation Ownership):** Suspending a membership or changing roles increments `auth_version`, immediately invalidating prior access JWTs. `revoke_invitation`, `update_membership_status`, `assign_membership_role`, and `revoke_membership_role` explicitly enforce `target.tenant_id = session.active_tenant_id`, role scope, org tenant/active status, and actor authorization inside the active session tenant.
 - **AC-10 (Root & Org Hierarchy Integrity):** Root organizations cannot be inserted by `erp_app`, demoted, deleted, re-parented, or moved across tenants (`SEC-28`). Sub-organizations cannot reference cross-tenant parents or create cycles (`SEC-21`).
 
 ## 3. PostgreSQL 18 RLS & Database Safety

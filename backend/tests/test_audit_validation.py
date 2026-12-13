@@ -61,3 +61,9 @@ def test_preauth_event_allowlist() -> None:
     assert validate_preauth_audit_event("auth.rate_limited") == "WARN"
     with pytest.raises(AuditValidationError, match="allowlisted"):
         validate_preauth_audit_event("auth.login.succeeded")
+
+
+@pytest.mark.parametrize("bad_num", [float("nan"), float("inf"), float("-inf")])
+def test_rejects_nan_and_infinity(bad_num: float) -> None:
+    with pytest.raises(AuditValidationError, match="NaN|Infinity"):
+        validate_audit_metadata({"metric": bad_num})

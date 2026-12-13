@@ -11,15 +11,25 @@ from uuid import UUID, uuid4
 
 import jwt
 from argon2 import PasswordHasher
-from argon2.exceptions import VerifyMismatchError
+from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 MIN_PASSWORD_LENGTH = 12
 MAX_PASSWORD_LENGTH = 128
 
-_DUMMY_HASH = PasswordHasher(memory_cost=8192, time_cost=1, parallelism=1).hash(
-    "dummy-never-matches-constant-path"
+PROD_ARGON2_MEMORY_COST = 65536
+PROD_ARGON2_TIME_COST = 3
+PROD_ARGON2_PARALLELISM = 2
+
+_PROD_HASHER = PasswordHasher(
+    memory_cost=PROD_ARGON2_MEMORY_COST,
+    time_cost=PROD_ARGON2_TIME_COST,
+    parallelism=PROD_ARGON2_PARALLELISM,
 )
+
+# Matches production Argon2id parameters exactly so unknown-email and
+# wrong-password paths execute comparable verification cost.
+DUMMY_PASSWORD_HASH: str = _PROD_HASHER.hash("dummy-never-matches-constant-path")
 
 
 class IdentitySecurityError(ValueError):
@@ -46,9 +56,9 @@ def validate_password_policy(password: str) -> None:
 def hash_password(
     password: str,
     *,
-    memory_cost: int = 65536,
-    time_cost: int = 3,
-    parallelism: int = 2,
+    memory_cost: int = PROD_ARGON2_MEMORY_COST,
+    time_cost: int = PROD_ARGON2_TIME_COST,
+    parallelism: int = PROD_ARGON2_PARALLELISM,
 ) -> str:
     validate_password_policy(password)
     hasher = PasswordHasher(
@@ -60,33 +70,19 @@ def hash_password(
 
 
 def verify_password(password_hash: str, password: str) -> bool:
+    if not password_hash or len(password) > MAX_PASSWORD_LENGTH:
+        return False
+    try:
+        return _PROD_HASHER.verify(password_hash, password)
+    except (VerifyMismatchError, InvalidHashError, VerificationError, ValueError, TypeError):
+        return False
+
+
+def dummy_verify_password(password: str) -> bool:
+    """Runs Argon2id verify using the exact production-cost dummy hash."""
     if len(password) > MAX_PASSWORD_LENGTH:
         return False
-    hasher = PasswordHasher()
-    try:
-        return hasher.verify(password_hash, password)
-    except VerifyMismatchError:
-        return False
-
-
-def dummy_verify_password(
-    password: str,
-    *,
-    memory_cost: int = 65536,
-    time_cost: int = 3,
-    parallelism: int = 2,
-) -> bool:
-    """Executes an Argon2id verify path for unknown emails to curb timing enumeration."""
-    hasher = PasswordHasher(
-        memory_cost=memory_cost,
-        time_cost=time_cost,
-        parallelism=parallelism,
-    )
-    try:
-        hasher.verify(_DUMMY_HASH, password[:MAX_PASSWORD_LENGTH])
-    except VerifyMismatchError:
-        return False
-    return False
+    return verify_password(DUMMY_PASSWORD_HASH, password)
 
 
 def generate_opaque_token() -> str:

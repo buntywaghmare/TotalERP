@@ -10,6 +10,10 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from app.modules.identity.security import (
+    DUMMY_PASSWORD_HASH,
+    PROD_ARGON2_MEMORY_COST,
+    PROD_ARGON2_PARALLELISM,
+    PROD_ARGON2_TIME_COST,
     IdentitySecurityError,
     decode_access_token,
     dummy_verify_password,
@@ -41,19 +45,23 @@ def test_password_policy_bounds() -> None:
     validate_password_policy("CorrectHorseBatteryStaple!")
 
 
-def test_argon2id_hash_verify_and_dummy() -> None:
+def test_argon2id_hash_verify_and_dummy_params_match_production() -> None:
     pw = "StrongPassphrase!2026"
     pw_hash = hash_password(pw, memory_cost=8192, time_cost=1, parallelism=1)
     assert pw_hash.startswith("$argon2id$")
     assert verify_password(pw_hash, pw) is True
     assert verify_password(pw_hash, "WrongPassword!2026") is False
-    # Dummy verify executes constant-path failure cleanly
-    assert (
-        dummy_verify_password(
-            "WrongPassword!2026", memory_cost=8192, time_cost=1, parallelism=1
-        )
-        is False
+    expected_params = (
+        f"$argon2id$v=19$m={PROD_ARGON2_MEMORY_COST},"
+        f"t={PROD_ARGON2_TIME_COST},p={PROD_ARGON2_PARALLELISM}$"
     )
+    assert DUMMY_PASSWORD_HASH.startswith(expected_params)
+    assert dummy_verify_password("WrongPassword!2026") is False
+
+
+@pytest.mark.parametrize("bad_hash", ["", "not-a-hash", "$argon2id$v=19$corrupt", "$2b$12$abc"])
+def test_malformed_argon2_hash_returns_false_safely(bad_hash: str) -> None:
+    assert verify_password(bad_hash, "StrongPassphrase!2026") is False
 
 
 def test_opaque_token_hash_is_32_bytes_and_not_raw() -> None:
