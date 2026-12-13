@@ -1,11 +1,14 @@
-"""Real PostgreSQL 18 role & privilege boundary tests for Iteration 001D-A.
+"""Real PostgreSQL 18 role & privilege boundary tests for Iteration 001D-A3.
 
-Reads local connection details from environment variables (never hardcoded passwords):
-  - ERP_PG_HOST (default: 127.0.0.1)
-  - ERP_PG_PORT (default: 5432)
-  - ERP_PG_DB   (default: global_erp_dev)
-  - ERP_PG_SUPERUSER / ERP_PG_SUPERPASS (for catalog verification & idempotency test)
-  - ERP_PG_APP_PASSWORD, ERP_PG_MIGRATOR_PASSWORD, ERP_PG_PROVISIONER_PASSWORD
+Every cluster-mutating path (including `_run_bootstrap()` and direct GRANT/REVOKE/
+CREATE ROLE/DROP ROLE calls) is gated behind `_assert_disposable_cluster()` with:
+  - Explicit opt-in `ERP_PG_DISPOSABLE_TEST_CLUSTER=1`
+  - Explicit non-shared `ERP_PG_PORT` (refuses 5432) and `ERP_PG_DB` (refuses global_erp_dev)
+  - Explicit `ERP_PG_DISPOSABLE_TEST_ROOT` canonical containment check
+  - Rejection of shared `Program Files/PostgreSQL/18/data`
+  - PostgreSQL major version == 18 check
+
+No unsafe default port 5432 or `global_erp_dev` fallback exists for mutation tests.
 """
 
 from __future__ import annotations
@@ -18,12 +21,6 @@ import psycopg
 import pytest
 from psycopg import errors
 
-HOST = os.environ.get("ERP_PG_HOST", "127.0.0.1")
-PORT = int(os.environ.get("ERP_PG_PORT", "5432"))
-DB = os.environ.get("ERP_PG_DB", "global_erp_dev")
-SUPERUSER = os.environ.get("ERP_PG_SUPERUSER", "postgres")
-SUPERPASS = os.environ.get("ERP_PG_SUPERPASS", "")
-
 EXPECTED_ROLES = {
     "erp_migrator": True,
     "erp_provisioner": True,
@@ -33,21 +30,286 @@ EXPECTED_ROLES = {
 }
 
 BOOTSTRAP_SQL = Path(__file__).resolve().parent.parent / "scripts" / "bootstrap_db.sql"
+SHARED_DEV_DATA_FRAGMENTS = ("program files/postgresql/18/data",)
+
+
+def _conn_params() -> tuple[str, int, str, str]:
+    host = os.environ.get("ERP_PG_HOST", "").strip()
+    port_raw = os.environ.get("ERP_PG_PORT", "").strip()
+    dbname = os.environ.get("ERP_PG_DB", "").strip()
+    superuser = os.environ.get("ERP_PG_SUPERUSER", "postgres").strip()
+    if not host or not port_raw or not dbname:
+        pytest.fail(
+            "Explicit ERP_PG_HOST, ERP_PG_PORT, and ERP_PG_DB must be set "
+            "(no unsafe defaults allowed)."
+        )
+    return host, int(port_raw), dbname, superuser
 
 
 def _connect(user: str, password: str) -> psycopg.Connection[tuple[object, ...]]:
-    return psycopg.connect(host=HOST, port=PORT, dbname=DB, user=user, password=password)
+    host, port, dbname, _ = _conn_params()
+    return psycopg.connect(host=host, port=port, dbname=dbname, user=user, password=password)
 
 
 def _require_superpass() -> str:
-    if not SUPERPASS:
+    pw = os.environ.get("ERP_PG_SUPERPASS", "")
+    if not pw:
         pytest.fail("ERP_PG_SUPERPASS must be set to execute PostgreSQL 18 role bootstrap tests.")
-    return SUPERPASS
+    return pw
+
+
+def _validate_disposable_cluster_params(
+    *,
+    disposable_flag: str,
+    approved_test_root: str,
+    expected_dbname: str,
+    dbname: str,
+    expected_port: str,
+    port: str,
+    data_directory: str,
+    server_version_num: int,
+) -> None:
+    if disposable_flag != "1":
+        raise RuntimeError(
+            "Refusing cluster-wide mutation: set ERP_PG_DISPOSABLE_TEST_CLUSTER=1."
+        )
+    if not approved_test_root.strip():
+        raise RuntimeError(
+            "Refusing cluster-wide mutation: ERP_PG_DISPOSABLE_TEST_ROOT must be set."
+        )
+    if dbname.strip().lower() == "global_erp_dev":
+        raise RuntimeError("Refusing cluster-wide mutation on shared DB 'global_erp_dev'.")
+    if expected_dbname.strip() and dbname.strip() != expected_dbname.strip():
+        raise RuntimeError(
+            f"Refusing cluster-wide mutation: DB mismatch ({dbname!r} != {expected_dbname!r})."
+        )
+    if port.strip() == "5432":
+        raise RuntimeError("Refusing cluster-wide mutation on shared default port 5432.")
+    if expected_port.strip() and port.strip() != expected_port.strip():
+        raise RuntimeError(
+            f"Refusing cluster-wide mutation: port mismatch ({port!r} != {expected_port!r})."
+        )
+    if not (180000 <= server_version_num < 190000):
+        raise RuntimeError(
+            f"Refusing cluster-wide mutation: expected PG18, got {server_version_num}."
+        )
+
+    root_path = Path(approved_test_root).resolve(strict=False)
+    if not root_path.is_absolute():
+        raise RuntimeError(
+            f"Refusing cluster-wide mutation: test root must be absolute: {approved_test_root}"
+        )
+    data_path = Path(data_directory).resolve(strict=False)
+    norm_data = str(data_path).replace("\\", "/").lower()
+    for frag in SHARED_DEV_DATA_FRAGMENTS:
+        if frag in norm_data:
+            raise RuntimeError(
+                f"Refusing cluster-wide mutation on shared dev data_directory: {data_directory}"
+            )
+    if data_path == root_path or not data_path.is_relative_to(root_path):
+        raise RuntimeError(
+            "Refusing cluster-wide mutation: data_directory "
+            f"{data_path} is not contained inside approved root {root_path}"
+        )
+
+
+def _assert_disposable_cluster(conn: psycopg.Connection[tuple[object, ...]]) -> None:
+    _, expected_port, expected_db, _ = _conn_params()
+    with conn.cursor() as cur:
+        cur.execute("SELECT current_database();")
+        dbname = str((cur.fetchone() or ("",))[0])
+        cur.execute("SHOW port;")
+        port = str((cur.fetchone() or ("",))[0])
+        cur.execute("SHOW data_directory;")
+        data_dir = str((cur.fetchone() or ("",))[0])
+        cur.execute("SHOW server_version_num;")
+        ver_num = int(str((cur.fetchone() or ("0",))[0]))
+    _validate_disposable_cluster_params(
+        disposable_flag=os.environ.get("ERP_PG_DISPOSABLE_TEST_CLUSTER", ""),
+        approved_test_root=os.environ.get("ERP_PG_DISPOSABLE_TEST_ROOT", ""),
+        expected_dbname=expected_db,
+        dbname=dbname,
+        expected_port=str(expected_port),
+        port=port,
+        data_directory=data_dir,
+        server_version_num=ver_num,
+    )
+
+
+def _assert_zero_managed_memberships(conn: psycopg.Connection[tuple[object, ...]]) -> None:
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT m_role.rolname AS member, g_role.rolname AS granted_role
+            FROM pg_catalog.pg_auth_members am
+            JOIN pg_catalog.pg_roles m_role ON m_role.oid = am.member
+            JOIN pg_catalog.pg_roles g_role ON g_role.oid = am.roleid
+            WHERE m_role.rolname = ANY(%s) OR g_role.rolname = ANY(%s);
+            """,
+            (list(EXPECTED_ROLES.keys()), list(EXPECTED_ROLES.keys())),
+        )
+        residual = cur.fetchall()
+    assert residual == [], f"Residual role memberships found: {residual}"
+
+
+def _run_bootstrap(superpass: str) -> subprocess.CompletedProcess[str]:
+    """Execute bootstrap_db.sql ONLY after live disposable-cluster identity verification."""
+    host, port, dbname, superuser = _conn_params()
+    if os.environ.get("ERP_PG_DISPOSABLE_TEST_CLUSTER", "") != "1":
+        raise RuntimeError(
+            "Refusing cluster-wide mutation: set ERP_PG_DISPOSABLE_TEST_CLUSTER=1."
+        )
+    # Fail closed on live cluster identity before spawning psql subprocess.
+    with _connect(superuser, superpass) as verify_conn:
+        _assert_disposable_cluster(verify_conn)
+
+    psql_exe = os.environ.get("ERP_PSQL_EXE", r"C:\Program Files\PostgreSQL\18\bin\psql.exe")
+    assert BOOTSTRAP_SQL.is_file(), f"Missing {BOOTSTRAP_SQL}"
+    assert Path(psql_exe).is_file(), f"Missing {psql_exe}"
+
+    env = os.environ.copy()
+    env["PGPASSWORD"] = superpass
+    return subprocess.run(
+        [
+            psql_exe,
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-h",
+            host,
+            "-p",
+            str(port),
+            "-U",
+            superuser,
+            "-d",
+            dbname,
+            "-f",
+            str(BOOTSTRAP_SQL),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_disposable_cluster_guard_blocks_unsafe_targets(tmp_path: Path) -> None:
+    approved_root = str(tmp_path / "approved-pg-root")
+    valid_dir = str(Path(approved_root) / "cluster-a")
+    base: dict[str, object] = {
+        "disposable_flag": "1",
+        "approved_test_root": approved_root,
+        "expected_dbname": "erp_role_test_disposable",
+        "dbname": "erp_role_test_disposable",
+        "expected_port": "5433",
+        "port": "5433",
+        "data_directory": valid_dir,
+        "server_version_num": 180007,
+    }
+    # Valid target passes
+    _validate_disposable_cluster_params(
+        disposable_flag=str(base["disposable_flag"]),
+        approved_test_root=str(base["approved_test_root"]),
+        expected_dbname=str(base["expected_dbname"]),
+        dbname=str(base["dbname"]),
+        expected_port=str(base["expected_port"]),
+        port=str(base["port"]),
+        data_directory=str(base["data_directory"]),
+        server_version_num=180007,
+    )
+
+    with pytest.raises(RuntimeError, match="ERP_PG_DISPOSABLE_TEST_CLUSTER=1"):
+        _validate_disposable_cluster_params(
+            disposable_flag="0",
+            approved_test_root=approved_root,
+            expected_dbname="erp_role_test_disposable",
+            dbname="erp_role_test_disposable",
+            expected_port="5433",
+            port="5433",
+            data_directory=valid_dir,
+            server_version_num=180007,
+        )
+    with pytest.raises(RuntimeError, match="global_erp_dev"):
+        _validate_disposable_cluster_params(
+            disposable_flag="1",
+            approved_test_root=approved_root,
+            expected_dbname="global_erp_dev",
+            dbname="global_erp_dev",
+            expected_port="5433",
+            port="5433",
+            data_directory=valid_dir,
+            server_version_num=180007,
+        )
+    with pytest.raises(RuntimeError, match="5432"):
+        _validate_disposable_cluster_params(
+            disposable_flag="1",
+            approved_test_root=approved_root,
+            expected_dbname="erp_role_test_disposable",
+            dbname="erp_role_test_disposable",
+            expected_port="5432",
+            port="5432",
+            data_directory=valid_dir,
+            server_version_num=180007,
+        )
+    with pytest.raises(RuntimeError, match="shared dev data_directory"):
+        _validate_disposable_cluster_params(
+            disposable_flag="1",
+            approved_test_root=approved_root,
+            expected_dbname="erp_role_test_disposable",
+            dbname="erp_role_test_disposable",
+            expected_port="5433",
+            port="5433",
+            data_directory=r"C:\Program Files\PostgreSQL\18\data",
+            server_version_num=180007,
+        )
+    with pytest.raises(RuntimeError, match="not contained inside approved root"):
+        _validate_disposable_cluster_params(
+            disposable_flag="1",
+            approved_test_root=approved_root,
+            expected_dbname="erp_role_test_disposable",
+            dbname="erp_role_test_disposable",
+            expected_port="5433",
+            port="5433",
+            data_directory="C:/tmp/not-a-real-test-cluster",
+            server_version_num=180007,
+        )
+    with pytest.raises(RuntimeError, match="expected PG18"):
+        _validate_disposable_cluster_params(
+            disposable_flag="1",
+            approved_test_root=approved_root,
+            expected_dbname="erp_role_test_disposable",
+            dbname="erp_role_test_disposable",
+            expected_port="5433",
+            port="5433",
+            data_directory=valid_dir,
+            server_version_num=170005,
+        )
+
+
+def test_run_bootstrap_refuses_without_flag_and_executes_zero_sql(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    called = False
+
+    def _fail_if_called(*args: object, **kwargs: object) -> subprocess.CompletedProcess[str]:
+        nonlocal called
+        called = True
+        raise AssertionError("subprocess.run must never be invoked when guard fails")
+
+    monkeypatch.setenv("ERP_PG_DISPOSABLE_TEST_CLUSTER", "0")
+    monkeypatch.setenv("ERP_PG_HOST", "127.0.0.1")
+    monkeypatch.setenv("ERP_PG_PORT", "5433")
+    monkeypatch.setenv("ERP_PG_DB", "erp_role_test_disposable")
+    monkeypatch.setattr(subprocess, "run", _fail_if_called)
+
+    with pytest.raises(RuntimeError, match="ERP_PG_DISPOSABLE_TEST_CLUSTER=1"):
+        _run_bootstrap("dummy-never-used")
+    assert called is False
 
 
 def test_expected_roles_exist_with_exact_rev6_attributes() -> None:
     pw = _require_superpass()
-    with _connect(SUPERUSER, pw) as conn, conn.cursor() as cur:
+    _, _, _, superuser = _conn_params()
+    with _connect(superuser, pw) as conn, conn.cursor() as cur:
         cur.execute(
             """
             SELECT rolname, rolcanlogin, rolsuper, rolbypassrls,
@@ -82,25 +344,15 @@ def test_expected_roles_exist_with_exact_rev6_attributes() -> None:
 
 def test_zero_cross_role_memberships() -> None:
     pw = _require_superpass()
-    with _connect(SUPERUSER, pw) as conn, conn.cursor() as cur:
-        cur.execute(
-            """
-            SELECT m_role.rolname AS member, g_role.rolname AS granted_role
-            FROM pg_catalog.pg_auth_members am
-            JOIN pg_catalog.pg_roles m_role ON m_role.oid = am.member
-            JOIN pg_catalog.pg_roles g_role ON g_role.oid = am.roleid
-            WHERE m_role.rolname = ANY(%s) OR g_role.rolname = ANY(%s);
-            """,
-            (list(EXPECTED_ROLES.keys()), list(EXPECTED_ROLES.keys())),
-        )
-        memberships = cur.fetchall()
-
-    assert memberships == [], f"Unexpected role memberships found: {memberships}"
+    _, _, _, superuser = _conn_params()
+    with _connect(superuser, pw) as conn:
+        _assert_zero_managed_memberships(conn)
 
 
 def test_schema_ownership_and_create_lockdown() -> None:
     pw = _require_superpass()
-    with _connect(SUPERUSER, pw) as conn, conn.cursor() as cur:
+    _, _, _, superuser = _conn_params()
+    with _connect(superuser, pw) as conn, conn.cursor() as cur:
         cur.execute(
             """
             SELECT n.nspname, pg_catalog.pg_get_userbyid(n.nspowner)
@@ -108,16 +360,9 @@ def test_schema_ownership_and_create_lockdown() -> None:
             WHERE n.nspname = 'erp_auth';
             """
         )
-        owner_row = cur.fetchone()
-        assert owner_row == ("erp_auth", "erp_migrator")
+        assert cur.fetchone() == ("erp_auth", "erp_migrator")
 
-        non_migrators = [
-            "erp_app",
-            "erp_auth_definer",
-            "erp_provisioner",
-            "erp_provision_definer",
-        ]
-        for role in non_migrators:
+        for role in ("erp_app", "erp_auth_definer", "erp_provisioner", "erp_provision_definer"):
             cur.execute(
                 "SELECT has_schema_privilege(%s, 'erp_auth', 'USAGE'), "
                 "has_schema_privilege(%s, 'erp_auth', 'CREATE'), "
@@ -131,28 +376,24 @@ def test_schema_ownership_and_create_lockdown() -> None:
                 False,
                 True,
             )
-            assert usage_auth is True, f"{role} should have USAGE on erp_auth"
-            assert create_auth is False, f"{role} must NOT have CREATE on erp_auth"
-            assert usage_pub is True, f"{role} should have USAGE on public"
-            assert create_pub is False, f"{role} must NOT have CREATE on public"
+            assert usage_auth is True
+            assert create_auth is False
+            assert usage_pub is True
+            assert create_pub is False
 
         cur.execute(
             "SELECT has_schema_privilege('erp_migrator', 'public', 'CREATE'), "
             "has_schema_privilege('erp_migrator', 'erp_auth', 'CREATE')"
         )
-        mig_pub_create, mig_auth_create = cur.fetchone() or (False, False)
-        assert mig_pub_create is True
-        assert mig_auth_create is True
+        assert cur.fetchone() == (True, True)
 
-        # PUBLIC must NOT hold CREATE on public or erp_auth, nor CONNECT on database
         cur.execute(
             "SELECT has_schema_privilege('public', 'erp_auth', 'USAGE'), "
             "has_schema_privilege('public', 'erp_auth', 'CREATE'), "
             "has_schema_privilege('public', 'public', 'CREATE'), "
             "has_database_privilege('public', current_database(), 'CONNECT')"
         )
-        pub_row = cur.fetchone()
-        assert pub_row == (False, False, False, False)
+        assert cur.fetchone() == (False, False, False, False)
 
 
 def test_erp_app_cannot_perform_privileged_operations() -> None:
@@ -163,32 +404,24 @@ def test_erp_app_cannot_perform_privileged_operations() -> None:
     with _connect("erp_app", app_pw) as conn:
         conn.autocommit = True
         with conn.cursor() as cur:
-            # 1. Cannot create table in public
             with pytest.raises(errors.InsufficientPrivilege):
                 cur.execute("CREATE TABLE public._should_fail (id int);")
-
-            # 2. Cannot create table in erp_auth
             with pytest.raises(errors.InsufficientPrivilege):
                 cur.execute("CREATE TABLE erp_auth._should_fail (id int);")
-
-            # 3. Cannot create a role
             with pytest.raises(errors.InsufficientPrivilege):
                 cur.execute("CREATE ROLE _should_fail_role;")
-
-            # 4. Cannot escalate via SET ROLE to erp_auth_definer or erp_migrator
             with pytest.raises(errors.InsufficientPrivilege):
                 cur.execute("SET ROLE erp_auth_definer;")
             with pytest.raises(errors.InsufficientPrivilege):
                 cur.execute("SET ROLE erp_migrator;")
             with pytest.raises(errors.InsufficientPrivilege):
                 cur.execute("SET ROLE erp_provision_definer;")
-
-            # 5. Cannot create a database
             with pytest.raises(errors.InsufficientPrivilege):
                 cur.execute("CREATE DATABASE _should_fail_db;")
 
 
 def test_role_connectivity_login_roles_only() -> None:
+    _, _, dbname, _ = _conn_params()
     for role, env_var in [
         ("erp_app", "ERP_PG_APP_PASSWORD"),
         ("erp_migrator", "ERP_PG_MIGRATOR_PASSWORD"),
@@ -199,38 +432,7 @@ def test_role_connectivity_login_roles_only() -> None:
             pytest.fail(f"{env_var} must be set.")
         with _connect(role, pw) as conn, conn.cursor() as cur:
             cur.execute("SELECT current_user, current_database()")
-            row = cur.fetchone()
-            assert row == (role, DB)
-
-
-def _run_bootstrap(superpass: str) -> subprocess.CompletedProcess[str]:
-    psql_exe = os.environ.get("ERP_PSQL_EXE", r"C:\Program Files\PostgreSQL\18\bin\psql.exe")
-    assert BOOTSTRAP_SQL.is_file(), f"Missing {BOOTSTRAP_SQL}"
-    assert Path(psql_exe).is_file(), f"Missing {psql_exe}"
-
-    env = os.environ.copy()
-    env["PGPASSWORD"] = superpass
-    return subprocess.run(
-        [
-            psql_exe,
-            "-v",
-            "ON_ERROR_STOP=1",
-            "-h",
-            HOST,
-            "-p",
-            str(PORT),
-            "-U",
-            SUPERUSER,
-            "-d",
-            DB,
-            "-f",
-            str(BOOTSTRAP_SQL),
-        ],
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+            assert cur.fetchone() == (role, dbname)
 
 
 def test_bootstrap_script_is_idempotent() -> None:
@@ -239,107 +441,19 @@ def test_bootstrap_script_is_idempotent() -> None:
     assert result.returncode == 0, f"Idempotent rerun failed:\n{result.stderr}\n{result.stdout}"
 
 
-def _validate_disposable_cluster_params(
-    *,
-    disposable_flag: str,
-    dbname: str,
-    port: str,
-    data_directory: str,
-) -> None:
-    if disposable_flag != "1":
-        raise RuntimeError(
-            "Refusing cluster-wide role mutation: set ERP_PG_DISPOSABLE_TEST_CLUSTER=1."
-        )
-    if dbname.strip().lower() == "global_erp_dev":
-        raise RuntimeError("Refusing cluster-wide role mutation on shared DB 'global_erp_dev'.")
-    if port.strip() == "5432":
-        raise RuntimeError("Refusing cluster-wide role mutation on shared default port 5432.")
-    norm_dir = data_directory.replace("\\", "/").lower()
-    if "program files/postgresql/18/data" in norm_dir or "test-cluster" not in norm_dir:
-        raise RuntimeError(
-            "Refusing cluster-wide role mutation on non-disposable data_directory: "
-            f"{data_directory}"
-        )
-
-
-def _assert_disposable_cluster(conn: psycopg.Connection[tuple[object, ...]]) -> None:
-    with conn.cursor() as cur:
-        cur.execute("SELECT current_database();")
-        dbname = str((cur.fetchone() or ("",))[0])
-        cur.execute("SHOW port;")
-        port = str((cur.fetchone() or ("",))[0])
-        cur.execute("SHOW data_directory;")
-        data_dir = str((cur.fetchone() or ("",))[0])
-    _validate_disposable_cluster_params(
-        disposable_flag=os.environ.get("ERP_PG_DISPOSABLE_TEST_CLUSTER", ""),
-        dbname=dbname,
-        port=port,
-        data_directory=data_dir,
-    )
-
-
-def _assert_zero_managed_memberships(conn: psycopg.Connection[tuple[object, ...]]) -> None:
-    with conn.cursor() as cur:
-        cur.execute(
-            """
-            SELECT m_role.rolname AS member, g_role.rolname AS granted_role
-            FROM pg_catalog.pg_auth_members am
-            JOIN pg_catalog.pg_roles m_role ON m_role.oid = am.member
-            JOIN pg_catalog.pg_roles g_role ON g_role.oid = am.roleid
-            WHERE m_role.rolname = ANY(%s) OR g_role.rolname = ANY(%s);
-            """,
-            (list(EXPECTED_ROLES.keys()), list(EXPECTED_ROLES.keys())),
-        )
-        residual = cur.fetchall()
-    assert residual == [], f"Residual role memberships found: {residual}"
-
-
-def test_disposable_cluster_guard_blocks_shared_dev_settings() -> None:
-    with pytest.raises(RuntimeError, match="ERP_PG_DISPOSABLE_TEST_CLUSTER=1"):
-        _validate_disposable_cluster_params(
-            disposable_flag="0",
-            dbname="erp_role_test_disposable",
-            port="5433",
-            data_directory="C:/tmp/pg18-test-cluster",
-        )
-    with pytest.raises(RuntimeError, match="global_erp_dev"):
-        _validate_disposable_cluster_params(
-            disposable_flag="1",
-            dbname="global_erp_dev",
-            port="5433",
-            data_directory="C:/tmp/pg18-test-cluster",
-        )
-    with pytest.raises(RuntimeError, match="5432"):
-        _validate_disposable_cluster_params(
-            disposable_flag="1",
-            dbname="erp_role_test_disposable",
-            port="5432",
-            data_directory="C:/tmp/pg18-test-cluster",
-        )
-    with pytest.raises(RuntimeError, match="non-disposable data_directory"):
-        _validate_disposable_cluster_params(
-            disposable_flag="1",
-            dbname="erp_role_test_disposable",
-            port="5433",
-            data_directory=r"C:\Program Files\PostgreSQL\18\data",
-        )
-
-
 def test_bootstrap_fails_closed_on_unintended_membership() -> None:
     pw = _require_superpass()
+    _, _, _, superuser = _conn_params()
     app_pw = os.environ.get("ERP_PG_APP_PASSWORD", "")
     if not app_pw:
         pytest.fail("ERP_PG_APP_PASSWORD must be set.")
 
-    with _connect(SUPERUSER, pw) as admin_conn:
+    with _connect(superuser, pw) as admin_conn:
         admin_conn.autocommit = True
         _assert_disposable_cluster(admin_conn)
         with admin_conn.cursor() as admin_cur:
             try:
-                # Seed an unintended privileged membership onto erp_app.
                 admin_cur.execute("GRANT erp_auth_definer TO erp_app;")
-
-                # Confirm NOINHERIT alone does NOT block SET ROLE while membership exists.
                 with _connect("erp_app", app_pw) as app_conn:
                     app_conn.autocommit = True
                     with app_conn.cursor() as app_cur:
@@ -348,17 +462,15 @@ def test_bootstrap_fails_closed_on_unintended_membership() -> None:
                         assert app_cur.fetchone() == ("erp_auth_definer",)
                         app_cur.execute("RESET ROLE;")
 
-                # Bootstrap must FAIL CLOSED with a clear diagnostic and make zero partial edits.
                 result = _run_bootstrap(pw)
                 combined = f"{result.stderr}\n{result.stdout}"
-                assert result.returncode != 0, "Bootstrap must fail on unintended membership"
+                assert result.returncode != 0
                 assert "unintended role membership" in combined.lower()
                 assert "erp_app -> erp_auth_definer" in combined
             finally:
                 admin_cur.execute("REVOKE erp_auth_definer FROM erp_app;")
         _assert_zero_managed_memberships(admin_conn)
 
-    # After explicit cleanup, SET ROLE must fail again and bootstrap succeeds cleanly.
     with _connect("erp_app", app_pw) as app_conn:
         app_conn.autocommit = True
         with app_conn.cursor() as app_cur:
@@ -373,7 +485,8 @@ def test_bootstrap_fails_closed_on_unintended_membership() -> None:
 
 def test_cleanup_after_assertion_failure_leaves_zero_residuals() -> None:
     pw = _require_superpass()
-    with _connect(SUPERUSER, pw) as admin_conn:
+    _, _, _, superuser = _conn_params()
+    with _connect(superuser, pw) as admin_conn:
         admin_conn.autocommit = True
         _assert_disposable_cluster(admin_conn)
         with pytest.raises(AssertionError, match="simulated mid-test failure"):
@@ -388,9 +501,10 @@ def test_cleanup_after_assertion_failure_leaves_zero_residuals() -> None:
 
 def test_bootstrap_ignores_unrelated_role_memberships() -> None:
     pw = _require_superpass()
+    _, _, _, superuser = _conn_params()
     role_a = "_erp_test_unrel_a"
     role_b = "_erp_test_unrel_b"
-    with _connect(SUPERUSER, pw) as admin_conn:
+    with _connect(superuser, pw) as admin_conn:
         admin_conn.autocommit = True
         _assert_disposable_cluster(admin_conn)
         with admin_conn.cursor() as cur:
@@ -405,8 +519,6 @@ def test_bootstrap_ignores_unrelated_role_memberships() -> None:
                 assert result.returncode == 0, (
                     f"Bootstrap must ignore unrelated roles:\n{result.stderr}\n{result.stdout}"
                 )
-
-                # Confirm unrelated membership was NOT silently revoked.
                 cur.execute(
                     """
                     SELECT COUNT(*)
@@ -425,15 +537,15 @@ def test_bootstrap_ignores_unrelated_role_memberships() -> None:
 
 def test_database_is_postgresql_18_localhost_only() -> None:
     pw = _require_superpass()
-    with _connect(SUPERUSER, pw) as conn, conn.cursor() as cur:
+    _, expected_port, _, superuser = _conn_params()
+    with _connect(superuser, pw) as conn, conn.cursor() as cur:
         cur.execute("SHOW server_version_num;")
         ver_num = int(str((cur.fetchone() or ("0",))[0]))
-        assert 180000 <= ver_num < 190000, f"Expected PG18, got {ver_num}"
+        assert 180000 <= ver_num < 190000
 
         cur.execute("SHOW listen_addresses;")
         listen = str((cur.fetchone() or ("",))[0]).strip().lower()
-        assert listen in {"localhost", "127.0.0.1"}, f"Unsafe listen_addresses: {listen}"
+        assert listen in {"localhost", "127.0.0.1"}
 
         cur.execute("SHOW port;")
-        port = str((cur.fetchone() or ("",))[0]).strip()
-        assert port == str(PORT)
+        assert str((cur.fetchone() or ("",))[0]).strip() == str(expected_port)
