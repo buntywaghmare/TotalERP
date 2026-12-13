@@ -675,7 +675,15 @@ def test_pg_policies_catalog_matches_rev6_contract() -> None:
             "((is_root=true)and(parent_org_idisnull))",
         ),
         ("organizations", "org_prov_read"): ("SELECT", ("erp_provision_definer",), "true", None),
-        ("users", "users_app_read"): ("SELECT", ("erp_app",), None, None),  # checked semantically
+        ("users", "users_app_read"): (
+            "SELECT",
+            ("erp_app",),
+            (
+                f"((id={user_eq})or(exists(select1fromtenant_membershipstm"
+                f"where((tm.user_id=users.id)and(tm.tenant_id={tenant_eq})))))"
+            ),
+            None,
+        ),
         ("users", "users_definer_all"): ("ALL", ("erp_auth_definer",), "true", "true"),
         ("tenant_memberships", "tm_app_read"): (
             "SELECT",
@@ -728,9 +736,28 @@ def test_pg_policies_catalog_matches_rev6_contract() -> None:
             "((is_system=true)and(tenant_idisnull))",
             "((is_system=true)and(tenant_idisnull))",
         ),
-        ("role_permissions", "rp_app_read"): ("SELECT", ("erp_app",), None, None),
+        ("role_permissions", "rp_app_read"): (
+            "SELECT",
+            ("erp_app",),
+            (
+                "(exists(select1fromrolesrwhere((r.id=role_permissions.role_id)"
+                f"and((r.tenant_idisnull)or(r.tenant_id={tenant_eq})))))"
+            ),
+            None,
+        ),
         ("role_permissions", "rp_definer_read"): ("SELECT", ("erp_auth_definer",), "true", None),
-        ("role_permissions", "rp_definer_write"): ("ALL", ("erp_auth_definer",), None, None),
+        ("role_permissions", "rp_definer_write"): (
+            "ALL",
+            ("erp_auth_definer",),
+            (
+                "(exists(select1fromrolesrwhere((r.id=role_permissions.role_id)"
+                "and(r.is_system=false))))"
+            ),
+            (
+                "(exists(select1fromrolesrwhere((r.id=role_permissions.role_id)"
+                "and(r.is_system=false))))"
+            ),
+        ),
         ("role_permissions", "rp_migrator_seed"): ("ALL", ("erp_migrator",), "true", "true"),
         ("membership_roles", "mr_app_read"): (
             "SELECT",
@@ -739,7 +766,16 @@ def test_pg_policies_catalog_matches_rev6_contract() -> None:
             None,
         ),
         ("membership_roles", "mr_definer_all"): ("ALL", ("erp_auth_definer",), "true", "true"),
-        ("membership_roles", "mr_prov_insert"): ("INSERT", ("erp_provision_definer",), None, None),
+        ("membership_roles", "mr_prov_insert"): (
+            "INSERT",
+            ("erp_provision_definer",),
+            None,
+            (
+                "((organization_idisnull)and(exists(select1fromrolesrwhere"
+                "((r.id=membership_roles.role_id)and(r.is_system=true)"
+                "and(r.tenant_idisnull)and(r.code='tenant_owner'::text)))))"
+            ),
+        ),
         ("user_sessions", "sessions_app_read"): (
             "SELECT",
             ("erp_app",),
@@ -1008,6 +1044,45 @@ def test_exhaustive_rev6_column_allowlists() -> None:
         assert _cols_with_priv("erp_app", "tenant_memberships", "SELECT") == expected_app_tm_select
         assert _cols_with_priv("erp_app", "organizations", "UPDATE") == expected_app_org_update
         assert _cols_with_priv("erp_app", "organizations", "INSERT") == expected_app_org_insert
+
+        # Complete column-scoped allowlists for erp_auth_definer (Rev 6 §2).
+        assert _cols_with_priv("erp_auth_definer", "tenants", "SELECT") == {
+            "id",
+            "slug",
+            "status",
+        }
+        assert _cols_with_priv("erp_auth_definer", "organizations", "SELECT") == {
+            "id",
+            "tenant_id",
+            "status",
+        }
+        assert _cols_with_priv("erp_auth_definer", "users", "UPDATE") == {
+            "password_hash",
+            "failed_login_count",
+            "locked_until",
+            "status",
+            "updated_at",
+        }
+        assert _cols_with_priv("erp_auth_definer", "tenant_memberships", "UPDATE") == {
+            "user_id",
+            "status",
+            "invite_token_hash",
+            "invite_expires_at",
+            "auth_version",
+            "updated_at",
+        }
+        assert _cols_with_priv("erp_auth_definer", "user_sessions", "UPDATE") == {
+            "active_tenant_id",
+            "active_org_id",
+            "last_seen_at",
+            "revoked_at",
+            "revoked_reason",
+        }
+        assert _cols_with_priv("erp_auth_definer", "refresh_tokens", "UPDATE") == {
+            "rotated_at",
+            "replaced_by_id",
+            "revoked_at",
+        }
 
 
 def test_exhaustive_5role_11table_privilege_matrix() -> None:
