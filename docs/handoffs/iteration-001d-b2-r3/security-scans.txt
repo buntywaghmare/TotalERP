@@ -17,7 +17,7 @@
 ## 2. Trivy Explicit JSON + Raw Debug Source-File Evidence (`0.77.0`)
 - **Secret scan (`trivy-secrets.json`):** `vulns=0 secrets=0` (exit `0`).
 - **Vulnerability scan (`trivy-vulns.json`):** `vulns=0 secrets=0` (exit `0`).
-- **Raw debug log (`trivy-secrets-debug.log`, 57,947 bytes):** Confirms **18 non-cache backend source/migration/script/manifest files** streamed through 105 secret rules (`trivy-secrets-scanned-files.txt`).
+- **Raw debug log (`trivy-secrets-debug.log`, 57,947 bytes):** Confirms **31 distinct `Using streaming scanner` paths** (**18 non-cache backend source/migration/script/manifest files** + **13 Python `__pycache__` files**) streamed through 105 secret rules (`trivy-secrets-scanned-files.txt`). JSON reports (`trivy-secrets.json`, `trivy-vulns.json`) show `uv.lock` as their dependency report target; source coverage is proven by the raw debug log, not the JSON target alone.
 - **Integrity manifest:** `trivy-evidence-sha256.txt` (all 4 SHA-256 hashes included & matched).
 
 ## 3. `pip-audit` (run at `e6f255b`)
