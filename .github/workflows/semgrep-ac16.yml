@@ -46,29 +46,53 @@ jobs:
           EXIT_CODE=$?
           set -e
           cat semgrep-ac16.log
-          echo "SEMGREP_EXIT_CODE=$EXIT_CODE" | tee -a semgrep-ac16.log
+          echo "SEMGREP_EXIT_CODE=$EXIT_CODE" >> semgrep-ac16.log
+          echo "exit_code=$EXIT_CODE" >> "$GITHUB_OUTPUT"
+
+          # Fail-closed JSON validation (no pipe to tee masking python3 exit code).
+          set +e
           python3 -c '
-          import json
+          import json, pathlib
           with open("semgrep-ac16.json", encoding="utf-8") as f:
               data = json.load(f)
+          if not isinstance(data, dict) or "results" not in data or "paths" not in data:
+              raise SystemExit("Invalid Semgrep JSON schema")
+          scanned = sorted(data.get("paths", {}).get("scanned", []))
+          all_files = sorted(
+              str(p)
+              for d in ("backend/app", "backend/tests", "backend/alembic", "backend/scripts")
+              for p in pathlib.Path(d).rglob("*")
+              if p.is_file()
+          )
+          ignored = sorted(set(all_files) - set(scanned))
           print("JSON_VALID=true")
           print("SEMGREP_RESULTS=" + str(len(data.get("results", []))))
           print("SEMGREP_ERRORS=" + str(len(data.get("errors", []))))
-          print("SEMGREP_SCANNED=" + str(len(data.get("paths", {}).get("scanned", []))))
-          skipped = data.get("paths", {}).get("skipped", [])
-          print("SEMGREP_SKIPPED=" + str(len(skipped)))
-          for item in skipped:
-              print("SKIPPED_ITEM:", item.get("path"), item.get("reason"))
-          ' | tee -a semgrep-ac16.log
-          echo "exit_code=$EXIT_CODE" >> "$GITHUB_OUTPUT"
+          print("SEMGREP_SCANNED=" + str(len(scanned)))
+          print("FILES_ON_DISK_IN_SCOPE=" + str(len(all_files)))
+          print("IGNORED_DIFF_COUNT=" + str(len(ignored)))
+          for path in ignored:
+              print("IGNORED_FILE=" + path)
+          ' > semgrep-validate.log 2>&1
+          VAL_EXIT=$?
+          set -e
+          cat semgrep-validate.log
+          cat semgrep-validate.log >> semgrep-ac16.log
+          echo "JSON_VALIDATION_EXIT_CODE=$VAL_EXIT" >> semgrep-ac16.log
           {
             echo "### Semgrep AC-16 Scan Result"
             echo "- **Commit:** \`$GITHUB_SHA\`"
             echo "- **Semgrep Version:** \`$(semgrep --version)\`"
-            echo "- **Exit Code:** \`$EXIT_CODE\`"
+            echo "- **Semgrep Exit Code:** \`$EXIT_CODE\`"
+            echo "- **JSON Validation Exit Code:** \`$VAL_EXIT\`"
             echo "- **Command:** \`$CMD\`"
           } >> "$GITHUB_STEP_SUMMARY"
-          exit "$EXIT_CODE"
+          if [ "$EXIT_CODE" -ne 0 ]; then
+            exit "$EXIT_CODE"
+          fi
+          if [ "$VAL_EXIT" -ne 0 ]; then
+            exit "$VAL_EXIT"
+          fi
 
       - name: Upload Semgrep AC-16 artifacts
         if: always()
