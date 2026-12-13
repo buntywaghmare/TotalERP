@@ -1,0 +1,7 @@
+# Override Semgrep's built-in default ignore list so backend/tests/ is scanned.
+:include .gitignore
+node_modules/
+.venv/
+__pycache__/
+*.pyc
+graphify-out/
