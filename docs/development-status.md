@@ -19,7 +19,9 @@
 - **Iteration 001B (current — awaiting independent review):** Closed `001A-01` through `001A-05` and synced docs to **Rev 6**.
 
 ## Autonomous Loop & Browser Handoff Status
-- **Loop State:** **PAUSED (NOT running)** — `chrome-devtools` MCP server is registered in `agy mcp list`, but **no MCP tools are mounted in this old conversation** (requires a NEW Antigravity conversation after reload), and the dedicated Chrome tab is still on `https://chatgpt.com/` homepage (not the `/c/<id>` conversation URL).
+- **Loop State:** **OPERATIONAL (verified end-to-end)** — real `iteration-001b.zip` uploaded to existing ChatGPT conversation (`https://chatgpt.com/c/6b1e4710-7214-83ee-9717-fd2cdf86600c`), full 9,366-char review captured and saved to `docs/handoffs/iteration-001b/chatgpt-review.md`.
+- **Last ChatGPT Verdict:** **Conditional rejection** — previous 001A corrections accepted, 48 tests reproduced; JWT security-contract correction requested (`Iteration 001C`). Iteration 002 NOT yet authorized.
+- **Controller:** `scripts/chatgpt_handoff/handoff_controller.mjs` (persistent MCP JSON-RPC + CDP `DOM.setFileInputFiles`, duplicate guard, audit log, zero cookies/tokens stored).
 
 ## Pending Tasks / Blockers
 - Independent review of `docs/handoffs/iteration-001b.zip` in ChatGPT.
