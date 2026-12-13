@@ -15,7 +15,9 @@ from __future__ import annotations
 
 import hashlib
 import os
+import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
 import psycopg
@@ -50,7 +52,11 @@ ALL_23_FUNCTIONS = frozenset(
     }
 )
 
-APP_EXECUTABLE_21 = ALL_23_FUNCTIONS - {"write_internal_audit", "provision_tenant"}
+APP_EXECUTABLE_20 = ALL_23_FUNCTIONS - {
+    "write_internal_audit",
+    "provision_tenant",
+    "reset_login_failures",
+}
 
 DUMMY_ARGON2 = "$argon2id$v=19$m=65536,t=3,p=2$c2FsdHNhbHQ$aGFzaGhhc2hoYXNo"
 
@@ -209,7 +215,7 @@ def test_erp_auth_catalog_23_functions_owners_security_definer_and_grants() -> N
                 )
                 app_exec = cur.fetchone()
                 assert app_exec is not None
-                if name in APP_EXECUTABLE_21:
+                if name in APP_EXECUTABLE_20:
                     assert app_exec[0] is True, f"erp_app must have EXECUTE on {name}"
                 else:
                     assert app_exec[0] is False, f"erp_app must NOT have EXECUTE on {name}"
@@ -461,10 +467,14 @@ def test_create_invitation_blocks_non_owner_sensitive_role_and_revoke_cross_tena
 
     with _conn("erp_app", "ERP_PG_APP_PASSWORD") as app:
         with app.cursor() as cur:
-            # Owner creates a custom role holding auth:membership:invite + audit:log:read.
+            # Owner creates a custom role holding invite + org:read + audit:log:read.
             cur.execute(
                 "SELECT erp_auth.create_custom_role(%s, %s, 'Sensitive Inviter', %s);",
-                (ta["session_id"], f"sens_inv_{sfx}", ["auth:membership:invite", "audit:log:read"]),
+                (
+                    ta["session_id"],
+                    f"sens_inv_{sfx}",
+                    ["auth:membership:invite", "org:read", "audit:log:read"],
+                ),
             )
             sens_row = cur.fetchone()
             assert sens_row is not None
@@ -642,17 +652,23 @@ def test_lockout_create_session_and_refresh_reuse_detection() -> None:
                 )
         app.rollback()
 
-    # Reset lockout allows session creation.
+    # erp_app CANNOT call reset_login_failures directly (internal-only!).
     with _conn("erp_app", "ERP_PG_APP_PASSWORD") as app:
         with app.cursor() as cur:
-            cur.execute("SELECT erp_auth.reset_login_failures(%s);", (ta["owner_user_id"],))
+            with pytest.raises(errors.InsufficientPrivilege):
+                cur.execute("SELECT erp_auth.reset_login_failures(%s);", (ta["owner_user_id"],))
+        app.rollback()
+
+    # Rotate refresh token using Tenant B's unlocked active session.
+    with _conn("erp_app", "ERP_PG_APP_PASSWORD") as app:
+        with app.cursor() as cur:
             rt1 = _sha256(f"rot1-{uuid.uuid4().hex[:8]}")
             rt2 = _sha256(f"rot2-{uuid.uuid4().hex[:8]}")
             rt3 = _sha256(f"rot3-{uuid.uuid4().hex[:8]}")
             cur.execute(
                 "SELECT session_id, family_id FROM erp_auth.create_session("
                 "%s, %s, %s, %s, %s, '127.0.0.1'::inet, 'pytest');",
-                (ta["owner_user_id"], ta["tenant_id"], ta["root_org_id"], rt1, _future()),
+                (tb["owner_user_id"], tb["tenant_id"], tb["root_org_id"], rt1, _future()),
             )
             rot_row = cur.fetchone()
             assert rot_row is not None
@@ -688,17 +704,17 @@ def test_lockout_create_session_and_refresh_reuse_detection() -> None:
             cur.execute(
                 "SELECT severity FROM public.auth_audit_logs "
                 "WHERE tenant_id = %s AND event_type = 'auth.refresh_reuse_detected';",
-                (ta["tenant_id"],),
+                (tb["tenant_id"],),
             )
             assert cur.fetchone() == ("HIGH",)
 
-    # Non-member cannot switch into Tenant B.
+    # Non-member cannot switch into Tenant A.
     with _conn("erp_app", "ERP_PG_APP_PASSWORD") as app:
         with app.cursor() as cur:
             with pytest.raises(errors.RaiseException, match="active membership"):
                 cur.execute(
                     "SELECT * FROM erp_auth.switch_session_tenant(%s, %s, %s, %s);",
-                    (ta["session_id"], ta["owner_user_id"], tb["tenant_id"], tb["root_org_id"]),
+                    (tb["session_id"], tb["owner_user_id"], ta["tenant_id"], ta["root_org_id"]),
                 )
         app.rollback()
 
@@ -953,3 +969,532 @@ def test_split_audit_functions_enforce_allowlists_and_secret_denylist() -> None:
                     "'auth.login.succeeded', 'req-pa2', '127.0.0.1'::inet, '{}'::jsonb);",
                 )
         app.rollback()
+
+
+# ============================================================================
+# 7. Finding A — Organization-Scoped Authorization Boundaries
+# ============================================================================
+
+
+def test_org_scoped_permissions_cannot_act_tenant_wide_or_cross_org() -> None:
+    ta = _provision_and_activate_owner(tag="orga")
+    tb = _provision_and_activate_owner(tag="orgb")
+    viewer_role = _get_role_id("org_viewer")
+    sfx = uuid.uuid4().hex[:8]
+
+    # Create org A2 inside Tenant A.
+    with _conn("postgres", "ERP_PG_SUPERPASS") as su:
+        with su.cursor() as cur:
+            cur.execute(
+                "INSERT INTO public.organizations (tenant_id, parent_org_id, code, name) "
+                "VALUES (%s, %s, %s, 'Org A2') RETURNING id;",
+                (ta["tenant_id"], ta["root_org_id"], f"A2-{sfx}"),
+            )
+            a2_row = cur.fetchone()
+            assert a2_row is not None
+            org_a2 = a2_row[0]
+        su.commit()
+
+    org_a1 = ta["root_org_id"]
+    a1_email = f"a1admin-{sfx}@example.com"
+    a1_hash = _sha256(f"a1-{sfx}")
+    target_email = f"target-{sfx}@example.com"
+    target_hash = _sha256(f"tgt-{sfx}")
+
+    with _conn("erp_app", "ERP_PG_APP_PASSWORD") as app:
+        with app.cursor() as cur:
+            # Owner creates an org-admin custom role (non-sensitive subset? No, owner grants
+            # management perms SCOPED strictly to org_a1!).
+            cur.execute(
+                "SELECT erp_auth.create_custom_role(%s, %s, 'Org Admin', %s);",
+                (
+                    ta["session_id"],
+                    f"org_admin_{sfx}",
+                    [
+                        "auth:membership:manage",
+                        "auth:membership:invite",
+                        "auth:role:create",
+                        "auth:role:manage",
+                        "auth:role:assign",
+                        "org:read",
+                    ],
+                ),
+            )
+            oa_row = cur.fetchone()
+            assert oa_row is not None
+            oa_role = oa_row[0]
+
+            # Assign org_admin STRICTLY to org_a1 (NOT NULL!).
+            cur.execute(
+                "SELECT erp_auth.create_invitation(%s, %s, %s, %s, %s, %s, %s);",
+                (
+                    ta["session_id"],
+                    ta["owner_user_id"],
+                    a1_email,
+                    oa_role,
+                    org_a1,
+                    a1_hash,
+                    _future(),
+                ),
+            )
+            cur.execute(
+                "SELECT erp_auth.accept_invite_new_user(%s, %s, %s, 'A1 Admin');",
+                (a1_hash, a1_email, DUMMY_ARGON2),
+            )
+            u_row = cur.fetchone()
+            assert u_row is not None
+            a1_uid = u_row[0]
+
+            cur.execute(
+                "SELECT session_id FROM erp_auth.create_session("
+                "%s, %s, %s, %s, %s, '127.0.0.1'::inet, 'pytest');",
+                (a1_uid, ta["tenant_id"], org_a1, _sha256(f"a1-rt-{sfx}"), _future()),
+            )
+            s_row = cur.fetchone()
+            assert s_row is not None
+            a1_sid = s_row[0]
+
+            # Create a target user in Tenant A and an invitation in org_a2 (owned by tenant owner).
+            cur.execute(
+                "SELECT erp_auth.create_invitation(%s, %s, %s, %s, %s, %s, %s);",
+                (
+                    ta["session_id"],
+                    ta["owner_user_id"],
+                    target_email,
+                    viewer_role,
+                    org_a2,
+                    target_hash,
+                    _future(),
+                ),
+            )
+            ti_row = cur.fetchone()
+            assert ti_row is not None
+            inv_a2_id = ti_row[0]
+
+            cur.execute(
+                "SELECT erp_auth.create_invitation(%s, %s, %s, %s, %s, %s, %s);",
+                (
+                    ta["session_id"],
+                    ta["owner_user_id"],
+                    f"active-t-{sfx}@example.com",
+                    viewer_role,
+                    org_a2,
+                    _sha256(f"act-t-{sfx}"),
+                    _future(),
+                ),
+            )
+            at_row = cur.fetchone()
+            assert at_row is not None
+            active_target_mem_id = at_row[0]
+            cur.execute(
+                "SELECT erp_auth.accept_invite_new_user(%s, %s, %s, 'Target');",
+                (_sha256(f"act-t-{sfx}"), f"active-t-{sfx}@example.com", DUMMY_ARGON2),
+            )
+        app.commit()
+
+    # 1. A1 admin CANNOT create/modify tenant-wide custom roles.
+    with _conn("erp_app", "ERP_PG_APP_PASSWORD") as app:
+        with app.cursor() as cur:
+            with pytest.raises(errors.InsufficientPrivilege, match="tenant-wide"):
+                cur.execute(
+                    "SELECT erp_auth.create_custom_role(%s, %s, 'Bad', %s);",
+                    (a1_sid, f"bad_role_{sfx}", ["org:read"]),
+                )
+        app.rollback()
+
+    with _conn("erp_app", "ERP_PG_APP_PASSWORD") as app:
+        with app.cursor() as cur:
+            with pytest.raises(errors.InsufficientPrivilege, match="tenant-wide"):
+                cur.execute(
+                    "SELECT erp_auth.set_custom_role_permissions(%s, %s, %s);",
+                    (a1_sid, oa_role, ["org:read"]),
+                )
+        app.rollback()
+
+    # 2. A1 admin CANNOT suspend tenant-wide membership.
+    with _conn("erp_app", "ERP_PG_APP_PASSWORD") as app:
+        with app.cursor() as cur:
+            with pytest.raises(errors.InsufficientPrivilege, match="tenant-wide"):
+                cur.execute(
+                    "SELECT erp_auth.update_membership_status(%s, %s, %s, 'suspended');",
+                    (a1_sid, a1_uid, active_target_mem_id),
+                )
+        app.rollback()
+
+    # 3. A1 admin CANNOT invite or assign roles in org_a2 OR tenant-wide (NULL).
+    for bad_org in (org_a2, None):
+        with _conn("erp_app", "ERP_PG_APP_PASSWORD") as app:
+            with app.cursor() as cur:
+                with pytest.raises(errors.InsufficientPrivilege, match="scoped permission"):
+                    cur.execute(
+                        "SELECT erp_auth.assign_membership_role(%s, %s, %s, %s, %s);",
+                        (a1_sid, a1_uid, active_target_mem_id, viewer_role, bad_org),
+                    )
+            app.rollback()
+
+        with _conn("erp_app", "ERP_PG_APP_PASSWORD") as app:
+            with app.cursor() as cur:
+                with pytest.raises(errors.InsufficientPrivilege, match="scoped permission"):
+                    cur.execute(
+                        "SELECT erp_auth.create_invitation(%s, %s, %s, %s, %s, %s, %s);",
+                        (
+                            a1_sid,
+                            a1_uid,
+                            f"x-{uuid.uuid4().hex[:6]}@example.com",
+                            viewer_role,
+                            bad_org,
+                            _sha256(uuid.uuid4().hex),
+                            _future(),
+                        ),
+                    )
+            app.rollback()
+
+    # 4. A1 admin CANNOT revoke invitation in org_a2.
+    with _conn("erp_app", "ERP_PG_APP_PASSWORD") as app:
+        with app.cursor() as cur:
+            with pytest.raises(errors.InsufficientPrivilege, match="outside active organization"):
+                cur.execute(
+                    "SELECT erp_auth.revoke_invitation(%s, %s, %s);",
+                    (a1_sid, a1_uid, inv_a2_id),
+                )
+        app.rollback()
+
+    # 5. A1 admin CANNOT revoke Tenant B membership or touch Tenant B.
+    with _conn("erp_app", "ERP_PG_APP_PASSWORD") as app:
+        with app.cursor() as cur:
+            with pytest.raises(errors.RaiseException, match="active tenant"):
+                cur.execute(
+                    "SELECT erp_auth.revoke_invitation(%s, %s, %s);",
+                    (a1_sid, a1_uid, tb["owner_mem_id"]),
+                )
+        app.rollback()
+
+    # 6. A1 admin CAN invite, revoke invitation, assign & revoke org_viewer INSIDE org_a1!
+    with _conn("erp_app", "ERP_PG_APP_PASSWORD") as app:
+        with app.cursor() as cur:
+            cur.execute(
+                "SELECT erp_auth.create_invitation(%s, %s, %s, %s, %s, %s, %s);",
+                (
+                    a1_sid,
+                    a1_uid,
+                    f"a1ok-{sfx}@example.com",
+                    viewer_role,
+                    org_a1,
+                    _sha256(f"a1ok-{sfx}"),
+                    _future(),
+                ),
+            )
+            ok_inv_row = cur.fetchone()
+            assert ok_inv_row is not None
+            cur.execute(
+                "SELECT erp_auth.revoke_invitation(%s, %s, %s);",
+                (a1_sid, a1_uid, ok_inv_row[0]),
+            )
+            cur.execute(
+                "SELECT erp_auth.assign_membership_role(%s, %s, %s, %s, %s);",
+                (a1_sid, a1_uid, active_target_mem_id, viewer_role, org_a1),
+            )
+            mr_row = cur.fetchone()
+            assert mr_row is not None
+            cur.execute(
+                "SELECT erp_auth.revoke_membership_role(%s, %s, %s);",
+                (a1_sid, a1_uid, mr_row[0]),
+            )
+        app.commit()
+
+
+# ============================================================================
+# 8. Finding B — Complete Permission-Inheritance Subset Check
+# ============================================================================
+
+
+def test_role_assignment_and_invite_enforce_complete_permission_subset() -> None:
+    ta = _provision_and_activate_owner(tag="sub")
+    viewer_role = _get_role_id("org_viewer")  # holds org:read
+    sfx = uuid.uuid4().hex[:8]
+    actor_email = f"subactor-{sfx}@example.com"
+    actor_hash = _sha256(f"subact-{sfx}")
+    target_email = f"subtgt-{sfx}@example.com"
+    target_hash = _sha256(f"subtgt-{sfx}")
+
+    with _conn("erp_app", "ERP_PG_APP_PASSWORD") as app:
+        with app.cursor() as cur:
+            # Role holds assign + invite, but DOES NOT hold org:read!
+            cur.execute(
+                "SELECT erp_auth.create_custom_role(%s, %s, 'Delegator', %s);",
+                (
+                    ta["session_id"],
+                    f"deleg_{sfx}",
+                    ["auth:role:assign", "auth:membership:invite"],
+                ),
+            )
+            del_row = cur.fetchone()
+            assert del_row is not None
+            deleg_role = del_row[0]
+
+            cur.execute(
+                "SELECT erp_auth.create_invitation(%s, %s, %s, %s, %s, %s, %s);",
+                (
+                    ta["session_id"],
+                    ta["owner_user_id"],
+                    actor_email,
+                    deleg_role,
+                    ta["root_org_id"],
+                    actor_hash,
+                    _future(),
+                ),
+            )
+            cur.execute(
+                "SELECT erp_auth.accept_invite_new_user(%s, %s, %s, 'Delegator');",
+                (actor_hash, actor_email, DUMMY_ARGON2),
+            )
+            au_row = cur.fetchone()
+            assert au_row is not None
+            actor_uid = au_row[0]
+
+            cur.execute(
+                "SELECT session_id FROM erp_auth.create_session("
+                "%s, %s, %s, %s, %s, '127.0.0.1'::inet, 'pytest');",
+                (actor_uid, ta["tenant_id"], ta["root_org_id"], _sha256(f"drt-{sfx}"), _future()),
+            )
+            as_row = cur.fetchone()
+            assert as_row is not None
+            actor_sid = as_row[0]
+
+            cur.execute(
+                "SELECT erp_auth.create_invitation(%s, %s, %s, %s, %s, %s, %s);",
+                (
+                    ta["session_id"],
+                    ta["owner_user_id"],
+                    target_email,
+                    viewer_role,
+                    ta["root_org_id"],
+                    target_hash,
+                    _future(),
+                ),
+            )
+            tm_row = cur.fetchone()
+            assert tm_row is not None
+            target_mem_id = tm_row[0]
+        app.commit()
+
+    # Delegator lacks org:read -> MUST fail on BOTH create_invitation AND assign_membership_role.
+    with _conn("erp_app", "ERP_PG_APP_PASSWORD") as app:
+        with app.cursor() as cur:
+            with pytest.raises(errors.InsufficientPrivilege, match="unheld permission: org:read"):
+                cur.execute(
+                    "SELECT erp_auth.create_invitation(%s, %s, %s, %s, %s, %s, %s);",
+                    (
+                        actor_sid,
+                        actor_uid,
+                        f"esc1-{sfx}@example.com",
+                        viewer_role,
+                        ta["root_org_id"],
+                        _sha256(f"esc1-{sfx}"),
+                        _future(),
+                    ),
+                )
+        app.rollback()
+
+    with _conn("erp_app", "ERP_PG_APP_PASSWORD") as app:
+        with app.cursor() as cur:
+            with pytest.raises(errors.InsufficientPrivilege, match="unheld permission: org:read"):
+                cur.execute(
+                    "SELECT erp_auth.assign_membership_role(%s, %s, %s, %s, %s);",
+                    (actor_sid, actor_uid, target_mem_id, viewer_role, ta["root_org_id"]),
+                )
+        app.rollback()
+
+
+# ============================================================================
+# 9. Findings D & E — Two-Connection Concurrency Tests
+# ============================================================================
+
+
+def test_concurrent_last_owner_and_refresh_replay() -> None:
+    ta = _provision_and_activate_owner(tag="conc")
+    owner_role = _get_role_id("tenant_owner")
+    sfx = uuid.uuid4().hex[:8]
+    o2_email = f"owner2-{sfx}@example.com"
+    o2_hash = _sha256(f"o2-{sfx}")
+
+    with _conn("erp_app", "ERP_PG_APP_PASSWORD") as app:
+        with app.cursor() as cur:
+            cur.execute(
+                "SELECT erp_auth.create_invitation(%s, %s, %s, %s, NULL, %s, %s);",
+                (ta["session_id"], ta["owner_user_id"], o2_email, owner_role, o2_hash, _future()),
+            )
+            m2_row = cur.fetchone()
+            assert m2_row is not None
+            o2_mem_id = m2_row[0]
+            cur.execute(
+                "SELECT erp_auth.accept_invite_new_user(%s, %s, %s, 'Owner 2');",
+                (o2_hash, o2_email, DUMMY_ARGON2),
+            )
+            u2_row = cur.fetchone()
+            assert u2_row is not None
+            o2_uid = u2_row[0]
+            cur.execute(
+                "SELECT session_id FROM erp_auth.create_session("
+                "%s, %s, %s, %s, %s, '127.0.0.1'::inet, 'pytest');",
+                (o2_uid, ta["tenant_id"], ta["root_org_id"], _sha256(f"o2-rt-{sfx}"), _future()),
+            )
+            s2_row = cur.fetchone()
+            assert s2_row is not None
+            o2_sid = s2_row[0]
+        app.commit()
+
+    with _conn("postgres", "ERP_PG_SUPERPASS") as su:
+        with su.cursor() as cur:
+            cur.execute(
+                "SELECT id FROM public.membership_roles WHERE membership_id = %s AND role_id = %s;",
+                (ta["owner_mem_id"], owner_role),
+            )
+            mr1 = cur.fetchone()
+            assert mr1 is not None
+            cur.execute(
+                "SELECT id FROM public.membership_roles WHERE membership_id = %s AND role_id = %s;",
+                (o2_mem_id, owner_role),
+            )
+            mr2 = cur.fetchone()
+            assert mr2 is not None
+            mr1_id, mr2_id = mr1[0], mr2[0]
+
+    # Case 1: Two concurrent revoke_membership_role calls targeting both owners.
+    barrier_owners = threading.Barrier(2)
+
+    def _revoke_owner(sid: object, uid: object, mr_id: object) -> str:
+        with _conn("erp_app", "ERP_PG_APP_PASSWORD") as conn:
+            barrier_owners.wait(timeout=10)
+            try:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "SELECT erp_auth.revoke_membership_role(%s, %s, %s);",
+                        (sid, uid, mr_id),
+                    )
+                conn.commit()
+                return "ok"
+            except (errors.RaiseException, errors.InsufficientPrivilege) as exc:
+                conn.rollback()
+                return str(exc)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f1 = pool.submit(_revoke_owner, ta["session_id"], ta["owner_user_id"], mr2_id)
+        f2 = pool.submit(_revoke_owner, o2_sid, o2_uid, mr1_id)
+        outcomes = [f1.result(), f2.result()]
+
+    assert outcomes.count("ok") == 1, f"Expected exactly 1 owner revoke to succeed: {outcomes}"
+    assert any(
+        "last active tenant_owner" in o or "Missing scoped permission auth:role:assign" in o
+        for o in outcomes
+    ), outcomes
+
+    with _conn("postgres", "ERP_PG_SUPERPASS") as su:
+        with su.cursor() as cur:
+            cur.execute(
+                "SELECT count(DISTINCT tm.id) FROM public.tenant_memberships tm "
+                "JOIN public.membership_roles mr ON mr.membership_id = tm.id "
+                "AND mr.tenant_id = tm.tenant_id "
+                "JOIN public.roles r ON r.id = mr.role_id "
+                "WHERE tm.tenant_id = %s AND tm.status = 'active' "
+                "AND mr.organization_id IS NULL "
+                "AND r.is_system = true AND r.code = 'tenant_owner';",
+                (ta["tenant_id"],),
+            )
+            assert cur.fetchone() == (1,)
+
+    # Case 2: Two concurrent rotate_refresh_token calls using the SAME old token.
+    shared_rt = _sha256(f"race-rt-{sfx}")
+    with _conn("erp_app", "ERP_PG_APP_PASSWORD") as app:
+        with app.cursor() as cur:
+            cur.execute(
+                "SELECT session_id FROM erp_auth.create_session("
+                "%s, %s, %s, %s, %s, '127.0.0.1'::inet, 'race');",
+                (ta["owner_user_id"], ta["tenant_id"], ta["root_org_id"], shared_rt, _future()),
+            )
+            race_row = cur.fetchone()
+            assert race_row is not None
+            race_sid = race_row[0]
+        app.commit()
+
+    barrier_rt = threading.Barrier(2)
+
+    def _rotate(tag: str) -> bool:
+        with _conn("erp_app", "ERP_PG_APP_PASSWORD") as conn:
+            barrier_rt.wait(timeout=10)
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT reused FROM erp_auth.rotate_refresh_token("
+                    "%s, %s, %s, '127.0.0.1'::inet, %s);",
+                    (shared_rt, _sha256(f"new-{tag}-{sfx}"), _future(), tag),
+                )
+                row = cur.fetchone()
+                assert row is not None
+                reused = bool(row[0])
+            conn.commit()
+            return reused
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        r1 = pool.submit(_rotate, "t1")
+        r2 = pool.submit(_rotate, "t2")
+        reused_flags = sorted([r1.result(), r2.result()])
+
+    assert reused_flags == [False, True], f"Expected [False, True], got {reused_flags}"
+    with _conn("postgres", "ERP_PG_SUPERPASS") as su:
+        with su.cursor() as cur:
+            cur.execute(
+                "SELECT revoked_reason FROM public.user_sessions WHERE id = %s;",
+                (race_sid,),
+            )
+            assert cur.fetchone() == ("refresh_reuse_detected",)
+
+
+# ============================================================================
+# 10. Finding F — Invitation Email Unicode / NFKC Normalization
+# ============================================================================
+
+
+def test_invite_email_unicode_nfkc_normalization() -> None:
+    ta = _provision_and_activate_owner(tag="nfkc")
+    viewer_role = _get_role_id("org_viewer")
+    sfx = uuid.uuid4().hex[:8]
+    # Fullwidth 'Ａ' (U+FF21) + decomposed 'e\u0301' (e + combining acute) -> 'a...é'
+    raw_invite = f"  \uff21lice.caf\u0065\u0301.{sfx}@EXAMPLE.COM  "
+    canonical = f"alice.caf\u00e9.{sfx}@example.com"
+    inv_hash = _sha256(f"nfkc-{sfx}")
+
+    with _conn("erp_app", "ERP_PG_APP_PASSWORD") as app:
+        with app.cursor() as cur:
+            cur.execute(
+                "SELECT erp_auth.create_invitation(%s, %s, %s, %s, %s, %s, %s);",
+                (
+                    ta["session_id"],
+                    ta["owner_user_id"],
+                    raw_invite,
+                    viewer_role,
+                    ta["root_org_id"],
+                    inv_hash,
+                    _future(),
+                ),
+            )
+            inv_row = cur.fetchone()
+            assert inv_row is not None
+            inv_id = inv_row[0]
+        app.commit()
+
+    with _conn("postgres", "ERP_PG_SUPERPASS") as su:
+        with su.cursor() as cur:
+            cur.execute(
+                "SELECT invited_email FROM public.tenant_memberships WHERE id = %s;",
+                (inv_id,),
+            )
+            assert cur.fetchone() == (canonical,)
+
+    with _conn("erp_app", "ERP_PG_APP_PASSWORD") as app:
+        with app.cursor() as cur:
+            cur.execute(
+                "SELECT erp_auth.accept_invite_new_user(%s, %s, %s, 'Alice Cafe');",
+                (inv_hash, canonical, DUMMY_ARGON2),
+            )
+            assert cur.fetchone() is not None
+        app.commit()

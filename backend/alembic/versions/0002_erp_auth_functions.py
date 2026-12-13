@@ -256,8 +256,7 @@ END;
 $$;
 ALTER FUNCTION erp_auth.reset_login_failures(UUID) OWNER TO erp_auth_definer;
 REVOKE ALL ON FUNCTION erp_auth.reset_login_failures(UUID)
-    FROM PUBLIC, erp_provisioner, erp_provision_definer;
-GRANT EXECUTE ON FUNCTION erp_auth.reset_login_failures(UUID) TO erp_app;
+    FROM PUBLIC, erp_app, erp_provisioner, erp_provision_definer;
 
 -- ============================================================================
 -- 7. erp_auth.list_user_memberships
@@ -712,10 +711,11 @@ BEGIN
         JOIN public.role_permissions rp ON rp.role_id = r.id
         JOIN public.permissions p ON p.id = rp.permission_id
         WHERE tm.tenant_id = v_tenant_id AND tm.user_id = v_user_id AND tm.status = 'active'
+          AND mr.organization_id IS NULL
           AND p.code = 'auth:role:create'
     ) INTO v_has_perm;
     IF NOT v_has_perm THEN
-        RAISE EXCEPTION 'Missing permission auth:role:create' USING ERRCODE = '42501';
+        RAISE EXCEPTION 'Missing tenant-wide permission auth:role:create' USING ERRCODE = '42501';
     END IF;
 
     SELECT EXISTS (
@@ -748,6 +748,7 @@ BEGIN
         JOIN public.role_permissions rp ON rp.role_id = r.id
         JOIN public.permissions p ON p.id = rp.permission_id
         WHERE tm.tenant_id = v_tenant_id AND tm.user_id = v_user_id AND tm.status = 'active'
+          AND mr.organization_id IS NULL
           AND p.code = pc
     )
     LIMIT 1;
@@ -813,10 +814,11 @@ BEGIN
         JOIN public.role_permissions rp ON rp.role_id = r.id
         JOIN public.permissions p ON p.id = rp.permission_id
         WHERE tm.tenant_id = v_tenant_id AND tm.user_id = v_user_id AND tm.status = 'active'
+          AND mr.organization_id IS NULL
           AND p.code = 'auth:role:manage'
     ) INTO v_has_perm;
     IF NOT v_has_perm THEN
-        RAISE EXCEPTION 'Missing permission auth:role:manage' USING ERRCODE = '42501';
+        RAISE EXCEPTION 'Missing tenant-wide permission auth:role:manage' USING ERRCODE = '42501';
     END IF;
 
     SELECT r.tenant_id, r.is_system INTO v_role_tid, v_is_system
@@ -855,6 +857,7 @@ BEGIN
         JOIN public.role_permissions rp ON rp.role_id = r.id
         JOIN public.permissions p ON p.id = rp.permission_id
         WHERE tm.tenant_id = v_tenant_id AND tm.user_id = v_user_id AND tm.status = 'active'
+          AND mr.organization_id IS NULL
           AND p.code = pc
     )
     LIMIT 1;
@@ -905,18 +908,20 @@ SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
-    v_tenant_id   UUID;
-    v_norm_email  TEXT := pg_catalog.lower(pg_catalog.btrim(normalize(p_invited_email, NFKC)));
-    v_has_perm    BOOLEAN;
-    v_is_owner    BOOLEAN;
-    v_role_tid    UUID;
-    v_role_code   TEXT;
-    v_role_sys    BOOLEAN;
-    v_role_sens   BOOLEAN;
-    v_org_stat    TEXT;
-    v_mem_id      UUID;
+    v_tenant_id     UUID;
+    v_active_org_id UUID;
+    v_norm_email    TEXT := pg_catalog.lower(pg_catalog.btrim(normalize(p_invited_email, NFKC)));
+    v_has_perm      BOOLEAN;
+    v_is_owner      BOOLEAN;
+    v_role_tid      UUID;
+    v_role_code     TEXT;
+    v_role_sys      BOOLEAN;
+    v_role_sens     BOOLEAN;
+    v_missing       TEXT;
+    v_org_stat      TEXT;
+    v_mem_id        UUID;
 BEGIN
-    SELECT s.active_tenant_id INTO v_tenant_id
+    SELECT s.active_tenant_id, s.active_org_id INTO v_tenant_id, v_active_org_id
     FROM public.user_sessions s
     WHERE s.id = p_session_id AND s.user_id = p_actor_user_id
       AND s.revoked_at IS NULL AND s.expires_at > pg_catalog.now();
@@ -932,9 +937,13 @@ BEGIN
         JOIN public.permissions p ON p.id = rp.permission_id
         WHERE tm.tenant_id = v_tenant_id AND tm.user_id = p_actor_user_id AND tm.status = 'active'
           AND p.code = 'auth:membership:invite'
+          AND (
+              mr.organization_id IS NULL
+              OR (p_org_id IS NOT NULL AND mr.organization_id = p_org_id AND v_active_org_id = p_org_id)
+          )
     ) INTO v_has_perm;
     IF NOT v_has_perm THEN
-        RAISE EXCEPTION 'Missing permission auth:membership:invite' USING ERRCODE = '42501';
+        RAISE EXCEPTION 'Missing scoped permission auth:membership:invite' USING ERRCODE = '42501';
     END IF;
 
     SELECT r.tenant_id, r.code, r.is_system INTO v_role_tid, v_role_code, v_role_sys
@@ -968,6 +977,30 @@ BEGIN
     IF v_role_sys AND v_role_code = 'tenant_owner' AND p_org_id IS NOT NULL THEN
         RAISE EXCEPTION 'tenant_owner role must be tenant-wide (organization_id IS NULL)'
             USING ERRCODE = 'P0001';
+    END IF;
+
+    -- Complete permission-inheritance subset check within authorized scope.
+    SELECT tp.code INTO v_missing
+    FROM public.role_permissions trp
+    JOIN public.permissions tp ON tp.id = trp.permission_id
+    WHERE trp.role_id = p_role_id
+      AND NOT EXISTS (
+          SELECT 1 FROM public.tenant_memberships tm
+          JOIN public.membership_roles mr ON mr.membership_id = tm.id AND mr.tenant_id = tm.tenant_id
+          JOIN public.roles r ON r.id = mr.role_id
+          JOIN public.role_permissions rp ON rp.role_id = r.id
+          JOIN public.permissions p ON p.id = rp.permission_id
+          WHERE tm.tenant_id = v_tenant_id AND tm.user_id = p_actor_user_id AND tm.status = 'active'
+            AND p.code = tp.code
+            AND (
+                mr.organization_id IS NULL
+                OR (p_org_id IS NOT NULL AND mr.organization_id = p_org_id AND v_active_org_id = p_org_id)
+            )
+      )
+    LIMIT 1;
+    IF v_missing IS NOT NULL THEN
+        RAISE EXCEPTION 'Actor cannot invite role containing unheld permission: %', v_missing
+            USING ERRCODE = '42501';
     END IF;
 
     IF p_org_id IS NOT NULL THEN
@@ -1019,12 +1052,15 @@ SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
-    v_tenant_id UUID;
-    v_has_perm  BOOLEAN;
-    v_target_tid UUID;
-    v_target_stat TEXT;
+    v_tenant_id     UUID;
+    v_active_org_id UUID;
+    v_has_tenant    BOOLEAN;
+    v_has_org       BOOLEAN;
+    v_target_tid    UUID;
+    v_target_stat   TEXT;
+    v_all_in_org    BOOLEAN;
 BEGIN
-    SELECT s.active_tenant_id INTO v_tenant_id
+    SELECT s.active_tenant_id, s.active_org_id INTO v_tenant_id, v_active_org_id
     FROM public.user_sessions s
     WHERE s.id = p_session_id AND s.user_id = p_actor_user_id
       AND s.revoked_at IS NULL AND s.expires_at > pg_catalog.now();
@@ -1039,10 +1075,23 @@ BEGIN
         JOIN public.role_permissions rp ON rp.role_id = r.id
         JOIN public.permissions p ON p.id = rp.permission_id
         WHERE tm.tenant_id = v_tenant_id AND tm.user_id = p_actor_user_id AND tm.status = 'active'
+          AND mr.organization_id IS NULL
           AND p.code = 'auth:membership:manage'
-    ) INTO v_has_perm;
-    IF NOT v_has_perm THEN
-        RAISE EXCEPTION 'Missing permission auth:membership:manage' USING ERRCODE = '42501';
+    ) INTO v_has_tenant;
+
+    SELECT (v_active_org_id IS NOT NULL) AND EXISTS (
+        SELECT 1 FROM public.tenant_memberships tm
+        JOIN public.membership_roles mr ON mr.membership_id = tm.id AND mr.tenant_id = tm.tenant_id
+        JOIN public.roles r ON r.id = mr.role_id
+        JOIN public.role_permissions rp ON rp.role_id = r.id
+        JOIN public.permissions p ON p.id = rp.permission_id
+        WHERE tm.tenant_id = v_tenant_id AND tm.user_id = p_actor_user_id AND tm.status = 'active'
+          AND mr.organization_id = v_active_org_id
+          AND p.code = 'auth:membership:manage'
+    ) INTO v_has_org;
+
+    IF NOT v_has_tenant AND NOT v_has_org THEN
+        RAISE EXCEPTION 'Missing scoped permission auth:membership:manage' USING ERRCODE = '42501';
     END IF;
 
     SELECT tm.tenant_id, tm.status INTO v_target_tid, v_target_stat
@@ -1050,6 +1099,21 @@ BEGIN
     IF NOT FOUND OR v_target_tid <> v_tenant_id OR v_target_stat <> 'invited' THEN
         RAISE EXCEPTION 'Invitation not found in active tenant or not in invited status'
             USING ERRCODE = 'P0001';
+    END IF;
+
+    IF NOT v_has_tenant THEN
+        SELECT EXISTS (
+            SELECT 1 FROM public.membership_roles mr
+            WHERE mr.tenant_id = v_tenant_id AND mr.membership_id = p_membership_id
+        ) AND NOT EXISTS (
+            SELECT 1 FROM public.membership_roles mr
+            WHERE mr.tenant_id = v_tenant_id AND mr.membership_id = p_membership_id
+              AND (mr.organization_id IS NULL OR mr.organization_id <> v_active_org_id)
+        ) INTO v_all_in_org;
+        IF NOT v_all_in_org THEN
+            RAISE EXCEPTION 'Org-scoped actor cannot revoke invitation outside active organization'
+                USING ERRCODE = '42501';
+        END IF;
     END IF;
 
     UPDATE public.tenant_memberships tm
@@ -1109,10 +1173,11 @@ BEGIN
         JOIN public.role_permissions rp ON rp.role_id = r.id
         JOIN public.permissions p ON p.id = rp.permission_id
         WHERE tm.tenant_id = v_tenant_id AND tm.user_id = p_actor_user_id AND tm.status = 'active'
+          AND mr.organization_id IS NULL
           AND p.code = 'auth:membership:manage'
     ) INTO v_has_perm;
     IF NOT v_has_perm THEN
-        RAISE EXCEPTION 'Missing permission auth:membership:manage' USING ERRCODE = '42501';
+        RAISE EXCEPTION 'Missing tenant-wide permission auth:membership:manage' USING ERRCODE = '42501';
     END IF;
 
     PERFORM pg_catalog.pg_advisory_xact_lock(
@@ -1192,18 +1257,20 @@ SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
-    v_tenant_id UUID;
-    v_has_perm  BOOLEAN;
-    v_is_owner  BOOLEAN;
-    v_mem_tid   UUID;
-    v_role_tid  UUID;
-    v_role_code TEXT;
-    v_role_sys  BOOLEAN;
-    v_role_sens BOOLEAN;
-    v_org_stat  TEXT;
-    v_mr_id     UUID;
+    v_tenant_id     UUID;
+    v_active_org_id UUID;
+    v_has_perm      BOOLEAN;
+    v_is_owner      BOOLEAN;
+    v_mem_tid       UUID;
+    v_role_tid      UUID;
+    v_role_code     TEXT;
+    v_role_sys      BOOLEAN;
+    v_role_sens     BOOLEAN;
+    v_missing       TEXT;
+    v_org_stat      TEXT;
+    v_mr_id         UUID;
 BEGIN
-    SELECT s.active_tenant_id INTO v_tenant_id
+    SELECT s.active_tenant_id, s.active_org_id INTO v_tenant_id, v_active_org_id
     FROM public.user_sessions s
     WHERE s.id = p_session_id AND s.user_id = p_actor_user_id
       AND s.revoked_at IS NULL AND s.expires_at > pg_catalog.now();
@@ -1219,9 +1286,13 @@ BEGIN
         JOIN public.permissions p ON p.id = rp.permission_id
         WHERE tm.tenant_id = v_tenant_id AND tm.user_id = p_actor_user_id AND tm.status = 'active'
           AND p.code = 'auth:role:assign'
+          AND (
+              mr.organization_id IS NULL
+              OR (p_org_id IS NOT NULL AND mr.organization_id = p_org_id AND v_active_org_id = p_org_id)
+          )
     ) INTO v_has_perm;
     IF NOT v_has_perm THEN
-        RAISE EXCEPTION 'Missing permission auth:role:assign' USING ERRCODE = '42501';
+        RAISE EXCEPTION 'Missing scoped permission auth:role:assign' USING ERRCODE = '42501';
     END IF;
 
     SELECT tm.tenant_id INTO v_mem_tid FROM public.tenant_memberships tm WHERE tm.id = p_membership_id;
@@ -1259,6 +1330,30 @@ BEGIN
     END IF;
     IF v_role_sys AND v_role_code = 'tenant_owner' AND p_org_id IS NOT NULL THEN
         RAISE EXCEPTION 'tenant_owner role must be tenant-wide' USING ERRCODE = 'P0001';
+    END IF;
+
+    -- Complete permission-inheritance subset check within authorized scope.
+    SELECT tp.code INTO v_missing
+    FROM public.role_permissions trp
+    JOIN public.permissions tp ON tp.id = trp.permission_id
+    WHERE trp.role_id = p_role_id
+      AND NOT EXISTS (
+          SELECT 1 FROM public.tenant_memberships tm
+          JOIN public.membership_roles mr ON mr.membership_id = tm.id AND mr.tenant_id = tm.tenant_id
+          JOIN public.roles r ON r.id = mr.role_id
+          JOIN public.role_permissions rp ON rp.role_id = r.id
+          JOIN public.permissions p ON p.id = rp.permission_id
+          WHERE tm.tenant_id = v_tenant_id AND tm.user_id = p_actor_user_id AND tm.status = 'active'
+            AND p.code = tp.code
+            AND (
+                mr.organization_id IS NULL
+                OR (p_org_id IS NOT NULL AND mr.organization_id = p_org_id AND v_active_org_id = p_org_id)
+            )
+      )
+    LIMIT 1;
+    IF v_missing IS NOT NULL THEN
+        RAISE EXCEPTION 'Actor cannot assign role containing unheld permission: %', v_missing
+            USING ERRCODE = '42501';
     END IF;
 
     IF p_org_id IS NOT NULL THEN
@@ -1305,30 +1400,18 @@ SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
-    v_tenant_id   UUID;
-    v_has_perm    BOOLEAN;
-    v_mr          RECORD;
-    v_owner_count INT;
+    v_tenant_id     UUID;
+    v_active_org_id UUID;
+    v_has_perm      BOOLEAN;
+    v_mr            RECORD;
+    v_owner_count   INT;
 BEGIN
-    SELECT s.active_tenant_id INTO v_tenant_id
+    SELECT s.active_tenant_id, s.active_org_id INTO v_tenant_id, v_active_org_id
     FROM public.user_sessions s
     WHERE s.id = p_session_id AND s.user_id = p_actor_user_id
       AND s.revoked_at IS NULL AND s.expires_at > pg_catalog.now();
     IF NOT FOUND THEN
         RAISE EXCEPTION 'Invalid or expired session' USING ERRCODE = 'P0001';
-    END IF;
-
-    SELECT EXISTS (
-        SELECT 1 FROM public.tenant_memberships tm
-        JOIN public.membership_roles mr ON mr.membership_id = tm.id AND mr.tenant_id = tm.tenant_id
-        JOIN public.roles r ON r.id = mr.role_id
-        JOIN public.role_permissions rp ON rp.role_id = r.id
-        JOIN public.permissions p ON p.id = rp.permission_id
-        WHERE tm.tenant_id = v_tenant_id AND tm.user_id = p_actor_user_id AND tm.status = 'active'
-          AND p.code = 'auth:role:assign'
-    ) INTO v_has_perm;
-    IF NOT v_has_perm THEN
-        RAISE EXCEPTION 'Missing permission auth:role:assign' USING ERRCODE = '42501';
     END IF;
 
     PERFORM pg_catalog.pg_advisory_xact_lock(
@@ -1342,6 +1425,23 @@ BEGIN
     WHERE mr.id = p_membership_role_id;
     IF NOT FOUND OR v_mr.tenant_id <> v_tenant_id THEN
         RAISE EXCEPTION 'Role assignment not found in active tenant' USING ERRCODE = 'P0001';
+    END IF;
+
+    SELECT EXISTS (
+        SELECT 1 FROM public.tenant_memberships tm
+        JOIN public.membership_roles mr ON mr.membership_id = tm.id AND mr.tenant_id = tm.tenant_id
+        JOIN public.roles r ON r.id = mr.role_id
+        JOIN public.role_permissions rp ON rp.role_id = r.id
+        JOIN public.permissions p ON p.id = rp.permission_id
+        WHERE tm.tenant_id = v_tenant_id AND tm.user_id = p_actor_user_id AND tm.status = 'active'
+          AND p.code = 'auth:role:assign'
+          AND (
+              mr.organization_id IS NULL
+              OR (v_mr.organization_id IS NOT NULL AND mr.organization_id = v_mr.organization_id AND v_active_org_id = v_mr.organization_id)
+          )
+    ) INTO v_has_perm;
+    IF NOT v_has_perm THEN
+        RAISE EXCEPTION 'Missing scoped permission auth:role:assign' USING ERRCODE = '42501';
     END IF;
 
     IF v_mr.organization_id IS NULL AND v_mr.is_system AND v_mr.code = 'tenant_owner' THEN
